@@ -1,0 +1,13 @@
+# Olay Anı pip bağımlılıkları (kur.py --onar bunu okur; sadece .venv'e kurulur)
+PySide6-Essentials
+PyYAML
+ruamel.yaml
+yt-dlp
+curl_cffi
+streamlink
+python-mpv
+numpy
+pyqtgraph
+Pillow
+tzdata; platform_system == "Windows"
+psutil

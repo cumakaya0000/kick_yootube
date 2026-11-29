@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Olay Anı
+GenericName=Yayın olay yakalayıcı
+Comment=Kick yayınlarında olay anlarını yakalar
+Exec=@PYTHON@ @UYGULAMA@
+Path=@PROJE@
+Icon=olay-ani
+Terminal=false
+Categories=AudioVideo;Video;Qt;
+Keywords=Kick;yayın;olay;chat;kesit;shorts;
+StartupNotify=true
+StartupWMClass=olay-ani
+X-KDE-StartupNotify=true

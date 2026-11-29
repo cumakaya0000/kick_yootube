@@ -1,0 +1,65 @@
+# Olay Anı başlangıç ayarları. Kurulum bunu yerel config.yaml olarak kopyalar.
+# config.yaml makineye özeldir ve Git'e gönderilmez.
+ag:
+  mod: dogrudan
+  ek_adresler: []
+  proxy_kullan: false
+  proxy_otomatik: false
+  proxy: ""
+
+# Yayıncıları uygulama içindeki Ayarlar > Yayıncılar bölümünden ekleyebilirsin.
+yayincilar: []
+
+dinleyici:
+  abonelik_kontrol_sn: 300
+  saglik_kontrol_sn: 60
+  saglik_hata_esigi: 3
+  ozet_sn: 60
+  sessizlik_uyari_dk: 5
+  canli_tespit: true
+  tespit_sn: 45
+  tespit_veri_saat: 3
+  bildirim_max_yas_sn: 300
+  durum_sn: 5
+
+tespit:
+  pencere_sn: 10
+  taban_dk: 10
+  taban_min_dk: 3
+  taban_max_geri_dk: 60
+  taban_alt_sinir: 0.2
+  esik_kat: 3.0
+  min_mesaj: 9
+  sogume_sn: 60
+  bosluk_sn: 60
+  once_sn: 25
+  sonra_sn: 10
+  klip_sonra_sn: 180
+  klip_pencere_sn: 120
+  klip_esik: 2
+
+gorsel:
+  nick_maske: false
+
+kesit:
+  acik: true
+  yayincilar: {}
+  on_pay_sn: 24
+  son_pay_sn: 4
+  min_sure_sn: 20
+  max_sure_sn: 45
+  genis_on_sn: 63
+  genis_son_sn: 35
+  isaret_esigi: 20
+  kalite: en_yuksek
+  saatlik_sinir: 20
+  hiz_siniri_kbps: 0
+  izleyici_klipleri: true
+  baslama_gecikmesi_sn: 10
+  gunluk_sinir_mb: 3000
+
+bildirim:
+  kesit_hazir: true
+
+onizleme:
+  kart_sikligi_sn: 60
