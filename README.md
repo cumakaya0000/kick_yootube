@@ -30,6 +30,48 @@ Kurulum internet bağlantısı gerektirir. Winget yoksa Python/medya araçların
 
 Kurucunun WinGet paket kimlikleri: [Python 3.12](https://github.com/microsoft/winget-pkgs/tree/master/manifests/p/Python/Python/3.12), [FFmpeg](https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/Gyan/FFmpeg), [cloudflared](https://github.com/microsoft/winget-pkgs/tree/master/manifests/c/Cloudflare/cloudflared) ve [mpv.net](https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/mpv/net). Kurulum yöneticisi bu bileşenleri yayıncıların paketlerinden edinir.
 
+## Linux'ta kurulum (Arch Linux ve Ubuntu)
+
+Kurulum betiği proje klasöründeki `kurulum_linux.sh` dosyasıdır. Aynı adımlar aşağıda elle de verilmiştir. Betik yönetici olarak çalıştırılmamalıdır; yalnızca sistem paketlerini kurarken `sudo` ister. Python kitaplıkları proje içindeki `.venv` ortamına kurulur.
+
+### Arch Linux
+
+```bash
+sudo pacman -Syu --needed git python python-pip ffmpeg mpv cloudflared
+git clone https://github.com/cumakaya0000/kick_yootube.git
+cd kick_yootube
+cp config.example.yaml config.yaml
+cp .env.example .env
+python -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python kur.py
+.venv/bin/python uygulama.py
+```
+
+### Ubuntu 22.04 veya daha yeni
+
+```bash
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-pip ffmpeg mpv ca-certificates curl
+sudo install -d -m 0755 /usr/share/keyrings
+curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list >/dev/null
+sudo apt update
+sudo apt install -y cloudflared
+git clone https://github.com/cumakaya0000/kick_yootube.git
+cd kick_yootube
+cp config.example.yaml config.yaml
+cp .env.example .env
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python kur.py
+.venv/bin/python uygulama.py
+```
+
+Komutları proje klasörünü indirdikten sonra tek betikle çalıştırmak için `bash kurulum_linux.sh` kullan. Ubuntu'da Cloudflared deposu [Cloudflare'ın resmî kurulum yönergesine](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) göre eklenir; Arch paket adı [resmî Arch paket kataloğunda](https://archlinux.org/packages/extra/x86_64/cloudflared/) bulunur. `.env` içindeki Kick istemci bilgilerini yerel olarak doldur; kimlik bilgilerini GitHub'a yükleme.
+
 ## Özellikler
 
 - Kick yayıncılarının canlı/çevrimdışı durumunu ve sohbet mesajlarını izleme.
