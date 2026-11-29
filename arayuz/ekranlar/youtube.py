@@ -490,3 +490,4 @@ class YoutubeSayfasi(QWidget):
 
     def _kapak_hata(self, olay, err):
         YT.metadata_yaz(olay, thumbnail_status="hata", last_error=hata_metni(err)); self._kapak_guncelle()
+

@@ -264,11 +264,23 @@ class YayinciKarti(Ertele, Kart):
             av = avatar_oku(getattr(yi, "avatar_yol", "") if yi else "")
             if av is not None: pm = None
         self.kucuk.ayarla(pm, canli, izl, sure, anahtar, yas, kapali_ikon, ipucu, av)
-        if ag_yok: self.kucuk.rozet.ayarla("Bağlantı yok", "baglanti_yok")
-        elif canli and sessiz_dk >= 5: self.kucuk.rozet.ayarla("Sessiz", "sessiz")
-        elif canli and not dinliyor: self.kucuk.rozet.ayarla("Dinlenmiyor", "kapali")
-        elif canli: self.kucuk.rozet.ayarla("Canlı", "canli")
-        else: self.kucuk.rozet.ayarla("Çevrimdışı", "cevrimdisi")
+        if ag_yok:
+            self.kucuk.rozet.ayarla("Bağlantı yok", "baglanti_yok")
+            self.kucuk.rozet.setToolTip("Kick bağlantısı yok; yayın durumu doğrulanamıyor.")
+        elif canli:
+            # Rozet yayıncının durumunu anlatır. Chat dinleyicisi ayrı satırda gösterilir;
+            # dinleyici kapalıyken canlı yayına yanlışlıkla "Dinlenmiyor" demeyelim.
+            self.kucuk.rozet.ayarla("Canlı", "canli")
+            if not dinliyor:
+                tip = "Yayın canlı. Chat dinleyicisi kapalı; mesajlar şu anda kaydedilmiyor."
+            elif sessiz_dk >= 5:
+                tip = f"Yayın canlı; {sessiz_dk} dakikadır chat mesajı alınmadı."
+            else:
+                tip = "Yayın canlı ve chat dinleniyor."
+            self.kucuk.rozet.setToolTip(tip)
+        else:
+            self.kucuk.rozet.ayarla("Çevrimdışı", "cevrimdisi")
+            self.kucuk.rozet.setToolTip("Yayın şu anda çevrimdışı.")
         # ---- hiç kayıt yok
         hic = (yi is not None and yi.bugun_mesaj == 0 and not yi.son_mesaj_zamani and not canli and not d.olaylar_of(ad))
         self.bos.setVisible(hic); self.grafw.setVisible(not hic)

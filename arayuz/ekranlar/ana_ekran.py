@@ -85,7 +85,8 @@ class AnaEkran(Sayfa):
         # alt: açılış adımları / hata / kapalı notu
         self.alt_kutu = QFrame(); av = QVBoxLayout(self.alt_kutu); av.setContentsMargins(0, 0, 0, 0); av.setSpacing(6)
         self.alt_et = QLabel(""); self.alt_et.setWordWrap(True); av.addWidget(self.alt_et); v.addWidget(self.alt_kutu); self.alt_kutu.hide()
-        self.kok.addWidget(self.serit)
+        # Dinleyici/istatistik şeridi ana ekranda gösterilmiyor.
+        self.serit.hide()
 
     def _serit_yerlestir(self, dar):
         """Geniş: tek satır (dinleyici + sayaçlar). Dar (<760 px): dinleyici üstte, sayaçlar 2 sütun, ayraçlar yok."""

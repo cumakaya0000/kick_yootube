@@ -2,7 +2,7 @@
 
 ag.mod: "otomatik" (varsayılan) | "dogrudan" | "proxy:<adres>". Eski anahtar (mod yoksa): proxy_kullan=false -> dogrudan, true -> otomatik.
 Otomatik: adaylar sırayla gerçek bir HTTPS isteğiyle (kısa zaman aşımı, ortam proxy değişkenleri YOK SAYILARAK) denenir:
-  [doğrudan, Clash 127.0.0.1:7897, ağ geçidi:proxy_port(1080), ag.ek_adresler...]
+  [doğrudan, Clash 127.0.0.1:7897, ağ geçidi:proxy_port(1080), eski 10.29.255.240:1080, ag.ek_adresler...]
 Çalışan ilk aday seçilir ve önbelleğe alınır. Bağlantı hatasında (tazele()) ya da ağ geçidi/arayüz değişince yeniden seçilir
 (en fazla 30 sn'de bir). Seçim değişince log'a tek satır. Geçit /proc/net/route'tan okunur (sudo yok)."""
 import logging
@@ -20,6 +20,7 @@ ONBELLEK_SN = 30
 YENIDEN_SECIM_SN = 30
 DENEME_URL = "https://api.kick.com/"
 CLASH = "http://127.0.0.1:7897"
+ESKI_TELEFON = "http://10.29.255.240:1080"
 _kilit = threading.Lock()
 _secim_kilit = threading.Lock()
 _onbellek = {"zaman": 0.0, "gecit": None}
@@ -132,6 +133,7 @@ def adaylar(ayar=None):
     g = gecit(True)
     if g:
         out.append(("telefon", f"http://{g}:{int(a.get('proxy_port') or 1080)}"))
+    out.append(("eski_telefon", ESKI_TELEFON))
     for e in (a.get("ek_adresler") or []):
         if e:
             out.append(("ek", str(e) if "://" in str(e) else "http://" + str(e)))

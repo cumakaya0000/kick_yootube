@@ -448,7 +448,8 @@ def baslat(yayincilar=None, sure=0, abonelik_birak=False):
         mevcut = surec_bul()
         if mevcut:
             raise DinleyiciHatasi(f"Dinleyici zaten çalışıyor (pid {mevcut.pid}).")
-        py = KOD / ".venv" / "bin" / "python"
+        py = (KOD / ".venv" / "Scripts" / "python.exe" if os.name == "nt"
+              else KOD / ".venv" / "bin" / "python")
         komut = [str(py if py.exists() else sys.executable), str(KOD / "dinle.py"), *[y.lower() for y in (yayincilar or [])]]
         if sure:
             komut += ["--sure", str(int(sure))]

@@ -12,6 +12,7 @@ from pathlib import Path
 import requests
 
 from .. import ag
+from .. import oncelik
 from ..kick_api import KOK, ayar_oku
 
 HF = "https://huggingface.co"
@@ -53,15 +54,8 @@ def dizin():
 
 
 def dusuk_oncelik():
-    """Bu süreci nice 19 + ionice idle yapar."""
-    try:
-        os.nice(19)
-    except (OSError, AttributeError):
-        pass
-    try:
-        subprocess.run(["ionice", "-c3", "-p", str(os.getpid())], check=False, capture_output=True, timeout=5)
-    except Exception:
-        pass
+    """Desteklenen sistemlerde düşük öncelik uygular; Windows'ta sessizce atlar."""
+    return oncelik.surec_dusur(19)
 
 
 def kesit_indiriyor_mu():

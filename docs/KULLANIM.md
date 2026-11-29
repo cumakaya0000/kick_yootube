@@ -1,12 +1,12 @@
 # Olay Anı — Kullanım Kılavuzu
 
 Bu uygulama Kick yayıncılarının chat'ini dinler, chat aniden hızlanınca bunu "an" (olay) olarak kaydeder ve
-Shorts için malzeme hazırlar. YouTube/Instagram yüklemeleri bağlanan hesabın ve uygulama içi paylaşım ayarlarının kontrolündedir.
+Shorts için malzeme hazırlar. Son seçimi her zaman sen yaparsın; YouTube'a hiçbir şey otomatik yüklenmez.
 
 ## 1. Açma
 - Uygulama menüsünde veya masaüstünde **Olay Anı** simgesine tıkla.
 - Uygulama zaten açıksa ikinci kez açılmaz, mevcut pencere öne gelir.
-- Dinleyici için internet bağlantısı ve geçerli Kick Developer kimlik bilgileri gerekir. Proxy zorunlu değildir.
+- Telefonun internet paylaşımı (hotspot) ve telefondaki proxy uygulaması (port 1080) açık olmalı.
 
 ## 2. Dinlemeyi başlatma
 1. Sol alttaki **Dinlemeyi başlat**'a bas.
@@ -52,7 +52,7 @@ Shorts için malzeme hazırlar. YouTube/Instagram yüklemeleri bağlanan hesabı
   - Bütün süreler Ayarlar → Kesit'ten değişir. Olay Detay'da oynatıcının altında kesitin neden orada bittiği yazar.
 - **Asıl an burada:** Olay Detay'da videoyu izlerken olayın gerçekten olduğu yerde bu düğmeye bas (yanlışsa **Geri al**).
   Bir yayıncı için 20 işaret birikince Ayarlar → Kesit o yayıncıya uygun başlangıç payını önerir; **Uygula** ile kullanırsın.
-- Windows'ta eksik araçlar için `kurulum.bat` dosyasını yeniden çalıştır. Linux'ta `kur.py --onar` yönergesini kullan.
+- Kesit programı eksik bandı çıkarsa terminalde proje klasöründe: `.venv/bin/python kur.py --onar`
 - **Elle (yedek):** Kick'ten klibi indir. İndirilenler klasörü (~/Downloads, ~/İndirilenler) izlenir: andan sonraki 30 dk içinde
   inen .mp4 için **"Bu klip hangi olaya ait?"** sorulur. Onaylayınca klip `kesit.mp4` olur.
 - Ya da Olay Detay'da **Kesit ekle** ile dosyayı kendin seç.
@@ -60,12 +60,14 @@ Shorts için malzeme hazırlar. YouTube/Instagram yüklemeleri bağlanan hesabı
   `ses_kurgu.wav` (48 kHz), `taslak.mp4` (dikey 1080x1920 taslak).
 - Klasörü açmak için **Klasörü aç**.
 
-## 6. Ağ / proxy
-- Varsayılan bağlantı doğrudandır; proxy zorunlu değildir.
-- Proxy gerekiyorsa Ayarlar → Ağ bölümünden otomatik veya elle proxy seçilebilir.
-- Bağlantıyı aynı bölümdeki test aracıyla kontrol et.
+## 6. Ağ / telefon proxy'si
+- Ayarlar → Ağ → **Telefonun adresini otomatik bul (önerilen)** açık kalsın. Telefonun IP'si değişse de uygulama
+  yeni adresi kendisi bulur (en geç ~30 sn).
+- **Şimdi kontrol et**: yeşil = sorun yok; sarı = telefon bulundu ama proxy uygulaması kapalı; kırmızı = telefon
+  bulunamadı, elle yazılan adres kullanılır.
+- "Proxy kullan" anahtarını açıp kapatmak dinleyicinin yeniden başlatılmasını gerektirir.
 
 ## 7. Sorun olursa
 - Chat gelmiyor: üstte kırmızı bant var mı? (Kick'e yeni adresi gir.) Ayarlar → Ağ → Şimdi kontrol et.
 - Uygulama kapandı: tekrar aç; dinleyici kaldığı yerden devam eder. Kayıtlar `logs/` klasöründe.
-- Kurulum ve güncel özellikler için depodaki `README.md` dosyasına bak.
+- Bilinen sınırlar: `docs/ilerleme.md` sonundaki "Bilinen sınırlar" bölümü.

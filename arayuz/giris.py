@@ -1,8 +1,9 @@
-"""Uygulama girişi: tek örnek (QLocalServer), tema, pencere, --tepside, --taklit."""
+"""Uygulama girişi: tek örnek (QLocalServer + başlatma kilidi), tema, pencere, --tepside, --taklit."""
 import hashlib
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -65,6 +66,15 @@ def main(argv=None, test=False):
             continue
         temiz.append(a)
     argv = temiz
+    # Tek örnek kilidi: art arda/hızlı başlatmalarda iki tam örneğin (iki ayrı önizleme, tünel, thread) açılmasını
+    # engeller. Kilit süreç ölünce işletim sistemi tarafından bırakılır; eski/çökmüş örnekten kalmaz.
+    basla_kilidi = None
+    sahip = True
+    if not test:
+        from olayani import durum as _dr
+        from olayani.kilit import Kilit
+        basla_kilidi = Kilit(_dr.DURUM_KLASORU / "uygulama.kilit")
+        sahip = basla_kilidi.al()
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     QApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings, True)     # hiçbir widget kendiliğinden yerel pencere olmasın (Wayland alt yüzey tuzağı)
     app = QApplication(argv)
@@ -73,14 +83,33 @@ def main(argv=None, test=False):
     _yerel_ve_yama()
     app.setApplicationName("olay-ani"); app.setApplicationDisplayName("Olay Anı"); app.setDesktopFileName("olay-ani")
     app.setQuitOnLastWindowClosed(False)
-    ad = _soket_adi(); s = QLocalSocket(); s.connectToServer(ad)
-    if s.waitForConnected(300):                      # bir örnek var gibi: gerçekten yanıt veriyor mu?
+    ad = _soket_adi()
+
+    def _baglan(deneme):
+        """Sunucuya bağlanmayı dener. Başka bir örnek yeni açılıyorsa soketi henüz dinlemiyor olabilir;
+        bu durumda kısa aralıklarla birkaç kez denenir (çift örnek yarışını kapatır)."""
+        for i in range(deneme):
+            soket = QLocalSocket(); soket.connectToServer(ad)
+            if soket.waitForConnected(400):
+                return soket
+            soket.abort()
+            if i < deneme - 1:
+                time.sleep(0.4)
+        return None
+
+    s = _baglan(1 if sahip else 12)                  # kilidi biz aldıysak tek deneme (bayat soket kontrolü)
+    if s is not None:
         belirtec = os.environ.get("XDG_ACTIVATION_TOKEN", "")
         s.write(("ac|" + belirtec + "|" + olay_arg).encode()); s.flush(); s.waitForBytesWritten(300)
         if s.waitForReadyRead(1500) and bytes(s.readAll()).startswith(b"tamam"):
             print("Olay Anı zaten açık; mevcut pencere öne getirildi."); return 0
         print("Eski/yanıtsız örnek soketi temizleniyor.")   # bayat soket: devam et
-    s.abort()
+        s.abort()
+        if not sahip:                                # başka bir canlı örnek var ama yanıt vermedi: kopya açma
+            print("Olay Anı zaten çalışıyor görünüyor (yanıt vermedi)."); return 0
+    elif not sahip:                                  # kilit başkasında, soket de yok: örnek hâlâ açılıyor
+        print("Olay Anı zaten açılıyor; lütfen bekleyin."); return 0
+    s = None
     QLocalServer.removeServer(ad); sunucu = QLocalServer(); sunucu.listen(ad)
     app.setStyle("Fusion")
     from .ortak import tema
@@ -116,7 +145,7 @@ def main(argv=None, test=False):
     sunucu.newConnection.connect(baglandi)
     if tepside and pencere.tepsi: pass
     else: pencere.show()
-    app.pencere = pencere; app.sunucu = sunucu; app.depo = depo
+    app.pencere = pencere; app.sunucu = sunucu; app.depo = depo; app._basla_kilidi = basla_kilidi
     if olay_arg: pencere.olay_ac_arg(olay_arg)
     if test: return app
     return app.exec()

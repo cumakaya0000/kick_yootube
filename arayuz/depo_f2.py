@@ -43,13 +43,12 @@ class _Dagitici(QObject):
             pass
 
 
-_dagitici_nesnesi: _Dagitici | None = None
+_dagitici_nesnesi: _Dagitici = _Dagitici()
 
 
 def _dagitici():
-    global _dagitici_nesnesi
-    if _dagitici_nesnesi is None:
-        _dagitici_nesnesi = _Dagitici()
+    """Ana thread'de yaşayan dağıtıcı; modül içe aktarılırken (ana thread) oluşturulur. Tembel oluşturma,
+    ilk çağrı işçi thread'den gelirse QObject'i yanlış thread'e bağlıyordu."""
     return _dagitici_nesnesi
 
 

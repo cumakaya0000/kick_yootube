@@ -180,8 +180,11 @@ def formatlar(url, kalite_ayar):
             ortak.cdn_ekle(u)       # Kick'in kendi çıkarımı; yalnız tek-dağıtım CloudFront adı eklenir
         if x.get("height") and "m3u8" in str(x.get("protocol")) and x.get("vcodec") != "none" and ortak.url_gecerli(u):
             f.append((int(x["height"]), float(x.get("fps") or 30), str(x.get("format_id") or f"{x['height']}p"), u))
-    tavan = {"1080": 1080, "720": 720}.get(kalite_ayar, 99999)
-    f = sorted([x for x in f if x[0] <= tavan] or f, key=lambda x: (x[0], x[1]), reverse=True)
+    tavan = {"1080": 1080, "720": 720, "480": 480}.get(kalite_ayar, 99999)
+    uygun = [x for x in f if x[0] <= tavan]
+    if tavan != 99999 and not uygun:
+        raise VodYok(f"Yayın {tavan}p veya daha düşük kalitede akış sunmuyor.")
+    f = sorted(uygun or f, key=lambda x: (x[0], x[1]), reverse=True)
     if not f:
         raise VodYok("Yayının video akışı bulunamadı.")
     return f

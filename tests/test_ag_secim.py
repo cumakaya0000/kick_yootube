@@ -18,7 +18,7 @@ def _cfg(**k):
 
 def test_aday_sirasi_ve_tekrarsiz():
     ad = ag.adaylar(_cfg(mod="otomatik", ek_adresler=["192.168.1.5:3128", "http://127.0.0.1:7897"]))
-    assert [a for a, _ in ad] == ["dogrudan", "clash", "telefon", "ek"]
+    assert [a for a, _ in ad] == ["dogrudan", "clash", "telefon", "eski_telefon", "ek"]
     assert [u for _, u in ad][2] == "http://10.1.2.3:1080"
     assert ad[-1][1] == "http://192.168.1.5:3128"          # yinelenen Clash adresi atıldı
 
@@ -52,10 +52,10 @@ def test_hata_sonrasi_yeniden_secim_30sn(monkeypatch):
     assert ag.proxy_adresi(c) == "http://127.0.0.1:7897"    # hız sınırı: henüz yeniden seçilmez
     ag._sec["zaman"] -= 31
     assert ag.proxy_adresi(c) is None and ag.durum(c)["secili"] == "yok"
-    durum["calisan"] = "http://proxy.example:1080"
+    durum["calisan"] = "http://10.29.255.240:1080"
     ag.tazele()
     ag._sec["zaman"] -= 31
-    assert ag.proxy_adresi(c) == "http://proxy.example:1080"
+    assert ag.proxy_adresi(c) == "http://10.29.255.240:1080"
 
 
 def test_arayuz_degisince_yeniden_secim(monkeypatch):

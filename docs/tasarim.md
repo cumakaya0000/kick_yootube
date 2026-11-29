@@ -266,7 +266,7 @@ Yeniden açılışta durum kalıcıdır (`webhook_adresi_degisti` true ise doğr
 
 **Bant E — Otomatik kesit duraklatıldı** (turuncu varyant, en düşük öncelik; chat'i etkilemez): "Otomatik kesit duraklatıldı — Kick 3 kez engelledi." + [Devam Et] → **§16.5**.
 
-**Bant C — Webhook Kick'te kapalı** (bordo): "Kick webhook'u kapatmış. Mesaj gelmiyor." [Yeniden aç] [Ayrıntı]. **Bant D — Bağlantı yok:** "İnternete ulaşılamıyor. Ağ/proxy ayarını kontrol et." [Tekrar dene] [Ağ ayarları].
+**Bant C — Webhook Kick'te kapalı** (bordo): "Kick webhook'u kapatmış. Mesaj gelmiyor." [Yeniden aç] [Ayrıntı]. **Bant D — Bağlantı yok:** "İnternete ulaşılamıyor. Telefon proxy'si açık mı? (10.29.255.240:1080)" [Tekrar dene] [Ağ ayarları].
 
 ---
 
@@ -660,7 +660,7 @@ Hepsi arayüz renk sisteminin Kick sohbet görünümüne uyarlamasıdır. Font: 
 ### 11.5 `taslak.mp4` (1080x1920, 30 fps, H.264, ses AAC kopya/yeniden kodlama gerekmedikçe kopya)
 ```
 y=0
-+--------------------------------+
++--------------------------------+ 
 |   (üst boşluk: hook alanı,     |  y 0–420 : sonraki aşamada hook yazısı için rezerve
 |    şimdilik boş)               |
 |--------------------------------| y=420
@@ -854,7 +854,7 @@ Kesit sütunu başlığı `KESİT` (`t_mikro`); sıralama yok. Satırda `basaris
 
 **Toplu seçim ve [Kesitleri Al].**
 - Seçim: onay kutusu, Shift+tık aralık, Ctrl+tık ekleme, Ctrl+A hepsi; `Esc` seçimi kaldırır. Seçili satır `secili` zemin.
-- En az 1 satır seçilince alt çubuk (§6.6, 40 px) **seçim çubuğuna** dönüşür (56 px, `yukseltilmis`, `golge_1`, 180 ms kayarak):
+- En az 1 satır seçilince alt çubuk (§6.6, 40 px) **seçim çubuğuna** dönüşür (56 px, `yukseltilmis`, `golge_1`, 180 ms kayarak): 
 ```
 | [x] 3 olay seçili      Kesiti olmayanları seç (5)         [Seçimi Kaldır] [Kesitleri Al (3)] |
 ```
@@ -1206,6 +1206,7 @@ Amaç: yayıncı kartına bakınca yayının ne durumda olduğunu görmek; Yayı
 Sayfa yapısı: üstte başlık satırı (§5.1 aynen, [Kick'te aç ↗] sağda). Altında iki sütun:
 - **SOL (kaydırılır):** Video kartı → Mesaj hızı grafiği → Yayın bilgileri → Bu yayıncının anları (§5.1.2-5.1.3 aynen, sırası bu).
 - **SAĞ (sabit, sayfa kaydırılsa da yerinde; yükseklik = pencere içeriği):** Canlı chat (`ChatAkisi`, §5.1.1).
+- Chat başlığının altında bu yayıncı için **Kesit almaya başla / Kesiti durdur** ve kalite (`En yüksek`, `1080p`, `720p`, `480p`) kontrolleri bulunur. Başlat, yayıncı kesitlerini etkinleştirir ve kapalıysa dinleyici/tünel/webhook sürecini başlatır; durdurma chat dinlemesini kapatmaz.
 
 | Pencere | Kullanılabilir | Sol | Sağ (chat) | Video |
 |---|---|---|---|---|
@@ -1218,6 +1219,8 @@ Boşluk 16, video kartı iç boşluğu 0 (video kenardan kenara, köşe `r_kart`
 | ‹ RRaenee [CANLI]  Valorant · 12,4B izl. · 1:04:12                  [Kick'te aç ↗]    |
 |---------------------------------------------------+--------------------------------|
 | +-- VİDEO 580x326 (16:9, 360p) -----------------+ | +-- Canlı chat -- [⏸ Durdur] --+|
+|                                                   | | [Kesit almaya başla] [Kalite ▾]  ||
+| |                 [Kesit almaya başla] [Kalite ▾] |
 | |                                               | | |12:41:02 [mod] ali: oha  KEKW ||
 | |  (sol üstte) [CANLI]        (sağ üst) [vol-x] | | |12:41:03 [abn] veli: sjsjsj   ||
 | |                                               | | |  ... görüntüyle hizalı akar  ||
@@ -1297,7 +1300,7 @@ Tıklayınca Ayarlar → Önizleme'ye gider (`gezin("ayarlar", bolum="onizleme")
 ### 17.6 Bileşenler ve iş bölümü
 | Bileşen | Sahip | Not |
 |---|---|---|
-| `CanliVideo` (libmpv, `QOpenGLWidget`, Wayland render API; 360p30; ses kapalı başlar) | F1 | durma/başlama sinyalleri, gecikme ölçümü, `Bağlanıyor…` |
+| `CanliVideo` (libmpv; Linux'ta `QOpenGLWidget` render API, Windows'ta `wid` + D3D11; 720p varsayılan; ses kapalı başlar) | F1 | durma/başlama sinyalleri, gecikme ölçümü, `Bağlanıyor…` |
 | `EslemeSeridi` (gecikme + chat eşitleme metni, "Canlıya atlandı") | F1 | |
 | `ChatAkisi` hizalı mod (`hizali=True`, video saatine göre tamponlu, "Canlıya dön · n yeni") | F1 | mevcut `ChatAkisi`'nı genişletir |
 | Yayıncı Detay yerleşimi (§17.1), `YayinciKarti` canlı kare + çapraz solma (§17.2) | F1 | |

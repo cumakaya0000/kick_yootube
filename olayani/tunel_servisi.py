@@ -21,6 +21,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import ag as _ag
 from . import durum as dr
 from .kick_api import KOD, KOK, ayar_oku
 from .kilit import Kilit, tutan_pid, tutuluyor
@@ -58,6 +59,10 @@ class Saglayici:
     def kesilen_istekler(self):
         return 0
 
+    def son_cikis_kodu(self):
+        """Son alt sürecin çıkış kodu (tanı için); bilinmiyorsa None."""
+        return None
+
     def proxy_calisiyor_mu(self):
         return True
 
@@ -93,11 +98,58 @@ class CloudflareGecici(Saglayici):
     def kesilen_istekler(self):
         return self.t.kesilen_istekler()
 
+    def son_cikis_kodu(self):
+        try:
+            return self.t.surecler[-1].returncode
+        except (AttributeError, IndexError):
+            return None
+
     def proxy_calisiyor_mu(self):
         return self.t.proxy_calisiyor_mu()
 
 
-SAGLAYICILAR = {"trycloudflare": CloudflareGecici}
+class TailscaleFunnel(Saglayici):
+    """Tailscale'in sabit cihaz DNS adı üzerinden HTTPS Funnel."""
+    ad = "tailscale-funnel"
+
+    def __init__(self, port=PORT, adres=None):
+        self.port = int(port)
+        self.adres = (adres or "").strip().rstrip("/") or None
+        self._son_kod = None
+
+    def ac(self):
+        # Funnel is configured once through the Tailscale service with --bg.
+        # Do not call the privileged Tailscale CLI from the app (which normally
+        # runs unelevated), and do not tear down the device-level route on exit.
+        if not self.adres or not self.adres.startswith("https://"):
+            raise RuntimeError("tunel.adres içinde sabit HTTPS Tailscale Funnel adresi gerekli.")
+        return self.adres, False
+
+    def kapat(self):
+        # Tailscale Funnel is a persistent device setting, managed separately.
+        return None
+
+    def calisiyor_mu(self):
+        # The periodic external health request below detects device/network loss.
+        return bool(self.adres)
+
+    def saglik(self):
+        import requests
+        if not self.adres:
+            return "bozuk"
+        try:
+            r = _ag.oturum().get(self.adres + YOL, timeout=15)
+        except requests.RequestException:
+            return "bozuk"
+        if r.status_code == 200 and r.text == "ok":
+            return "alici_var"
+        return "tunel_var" if r.status_code in (502, 503, 504) else "bozuk"
+
+    def son_cikis_kodu(self):
+        return self._son_kod
+
+
+SAGLAYICILAR = {"trycloudflare": CloudflareGecici, "tailscale-funnel": TailscaleFunnel}
 
 
 # ------------------------------------------------------------------ durum
@@ -110,7 +162,11 @@ class Tutucu:
     def __init__(self):
         ayar = (ayar_oku().get("tunel") or {})
         self.ayar = {"saglayici": "trycloudflare", "saglik_sn": 60, "hata_esigi": 2, "durum_sn": 5, **ayar}
-        self.saglayici = SAGLAYICILAR.get(self.ayar["saglayici"], CloudflareGecici)(PORT)
+        saglayici_sinifi = SAGLAYICILAR.get(self.ayar["saglayici"], CloudflareGecici)
+        if saglayici_sinifi is TailscaleFunnel:
+            self.saglayici = saglayici_sinifi(PORT, self.ayar.get("adres"))
+        else:
+            self.saglayici = saglayici_sinifi(PORT)
         self.dur = False
         self.yenile = False
         onceki = dr.json_oku(DURUM_DOSYASI)
@@ -216,7 +272,14 @@ class Tutucu:
             son = time.time()
             self.kayip_say()
             if not self.saglayici.calisiyor_mu():
-                log.warning("tünel süreci durmuş, yeniden açılıyor")
+                omur = time.time() - float(self.d.get("acilis_zamani") or 0)
+                kod = self.saglayici.son_cikis_kodu()
+                log.warning("tünel süreci durmuş (ömür %.0f sn, çıkış kodu %s), yeniden açılıyor", omur, kod)
+                if omur < 20:      # kısa ömürlü çökme: aç/kapa döngüsünü yavaşlat
+                    log.warning("tünel kısa sürede tekrar durdu; 20 sn bekleniyor")
+                    self.uyku(20)
+                    if self.dur:
+                        break
                 self.ac_yeniden()
                 hata = 0
                 continue
@@ -287,32 +350,27 @@ def tutucu_pid():
     """Çalışan tutucunun pid'i (kilit tutuluyor + /proc doğrulaması) ya da None."""
     kilitli = tutuluyor(KILIT_DOSYASI)
     pid = tutan_pid(KILIT_DOSYASI) or (dr.json_oku(PID_DOSYASI) or {}).get("pid")
-    if not kilitli:
-        if os.name != "nt" or not pid:
-            return None
-        d, p = dr.json_oku(DURUM_DOSYASI) or {}, dr.json_oku(PID_DOSYASI) or {}
-        try:
-            if int(d.get("pid", -1)) != int(pid) or int(p.get("pid", -2)) != int(pid):
-                return None
-            if not 0 <= time.time() - float(d.get("yazildi", 0)) <= 30:
-                return None
-        except (TypeError, ValueError):
-            return None
-        return int(pid)
     if os.name == "nt":
-        try:
-            import psutil
-            komut = psutil.Process(int(pid)).cmdline()
-            return int(pid) if any(a == "olayani.tunel_servisi" for a in komut) else None
-        except Exception:
-            # psutil yoksa, tutucu PID'siyle yeni yazılmış durum dosyasını doğrula.
+        if pid:
+            try:
+                import psutil
+                proc = psutil.Process(int(pid))
+                if proc.is_running():
+                    komut = proc.cmdline()
+                    if any("tunel_servisi" in str(a) for a in komut):
+                        return int(pid)
+            except Exception:
+                pass
+        if not kilitli:
             d, p = dr.json_oku(DURUM_DOSYASI) or {}, dr.json_oku(PID_DOSYASI) or {}
             try:
-                guncel = (int(d.get("pid", -1)) == int(pid) and int(p.get("pid", -2)) == int(pid)
-                          and 0 <= time.time() - float(d.get("yazildi", 0)) <= 30)
+                if int(d.get("pid", -1)) == int(pid) and int(p.get("pid", -2)) == int(pid):
+                    if 0 <= time.time() - float(d.get("yazildi", 0)) <= 60:
+                        return int(pid)
             except (TypeError, ValueError):
-                guncel = False
-            return int(pid) if pid and guncel else None
+                pass
+            return None
+        return int(pid) if pid else None
     try:
         komut = Path(f"/proc/{pid}/cmdline").read_bytes()
     except (OSError, TypeError):
@@ -326,7 +384,8 @@ def tutucu_baslat():
     pid = tutucu_pid()
     if pid:
         return pid
-    py = KOD / ".venv" / "bin" / "python"
+    py = (KOD / ".venv" / "Scripts" / "python.exe" if os.name == "nt"
+          else KOD / ".venv" / "bin" / "python")
     (KOK / "logs").mkdir(exist_ok=True)
     cikti = open(KOK / "logs" / "tunel_servisi_cikti.log", "ab")
     try:

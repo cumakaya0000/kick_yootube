@@ -77,7 +77,7 @@ def nick_rengi(hex_):
 # ---- ölçek (Ctrl +/-)
 _olcek = 1.0
 def olcek(): return _olcek
-def olcek_ata(x):
+def olcek_ata(x): 
     global _olcek; _olcek = max(0.9, min(1.3, x))
 
 def _spin_oklari():

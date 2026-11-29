@@ -7,7 +7,10 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import faulthandler
+
 _DOSYA = Path(os.environ.get("OLAYANI_KOK") or Path(__file__).resolve().parents[1]) / "logs" / "olay_ani_hatalar.log"
+_NATIVE = None
 _KURULU = False
 
 
@@ -49,6 +52,15 @@ def kur():
     except Exception:
         logging.getLogger("olayani.hata_log").exception("Qt hata yakalayıcısı kurulamadı")
     logging.captureWarnings(True)
+    # Yerel (C++) çökmede Python traceback'i yazılamaz; faulthandler en azından hangi thread/çağrıda
+    # olduğunu logs/olay_ani_native_crash.log'a yazar (shiboken6/Qt erişim ihlallerini teşhis için).
+    global _NATIVE
+    try:
+        if _NATIVE is None:
+            _NATIVE = open(_DOSYA.with_name("olay_ani_native_crash.log"), "a", encoding="utf-8")
+            faulthandler.enable(_NATIVE, all_threads=True)
+    except Exception:
+        logging.getLogger("olayani.hata_log").exception("faulthandler kurulamadı")
     _KURULU = True
     return _DOSYA
 

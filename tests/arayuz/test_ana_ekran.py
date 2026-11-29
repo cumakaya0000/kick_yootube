@@ -91,3 +91,4 @@ def test_son_anlar_seridi_5_olay(pencere_yap):
 def test_kart_tiklayinca_yayinci(pencere_yap):
     p = pencere_yap(); ana = p.sayfa("ana"); ana.kartlar["rraenee"].ac.emit("rraenee")
     assert p.mevcut == "yayinci"
+

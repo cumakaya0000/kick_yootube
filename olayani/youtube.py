@@ -320,3 +320,4 @@ def olayi_sil(olay):
             if "(404)" not in str(e):
                 raise
     return servis.olayi_sil(olay)
+

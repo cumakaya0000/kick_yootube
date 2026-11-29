@@ -1,7 +1,7 @@
 """Ayarlar → Kesit bölümü (tasarım §16.6). `AyarlarSayfasi` bu mixin'i kalıtır (ayarlar.py).
 
 Alanlar (self.alanlar anahtarları): kesit.acik · kesit.yayincilar ({ad: bool}) · kesit.on_pay_sn · kesit.son_pay_sn · kesit.sure ((en az, en çok)) · kesit.genis ((önce, sonra)) · kesit.isaret_esigi ·
-kesit.kalite ("en_yuksek|1080|720") · kesit.saatlik_sinir · kesit.hiz_siniri_kbps (0 = sınırsız) · kesit.izleyici_klipleri.
+ kesit.kalite ("en_yuksek|1080|720|480") · kesit.saatlik_sinir · kesit.hiz_siniri_kbps (0 = sınırsız) · kesit.izleyici_klipleri.
 Kaydet: arayuz.kesit_depo.kesit_ayarlari_kaydet (servis → config.yaml `kesit:`). Doğrulama: kesit_depo.kesit_ayar_dogrula.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from arayuz.ortak.bilesenler2 import (Anahtar, AyarBolumu, Dugme, HataPaneli, Ki
 from arayuz.ortak.ikon import piksel
 from arayuz.ortak.kesit import boyut_metni
 
-KALITE = [("en_yuksek", "En yüksek"), ("1080", "1080p"), ("720", "720p")]
+KALITE = [("en_yuksek", "En yüksek"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")]
 ESKI_SILME_GUN = 30
 
 

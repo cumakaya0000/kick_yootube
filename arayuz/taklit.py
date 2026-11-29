@@ -32,7 +32,7 @@ class TaklitServis:
     # ---- kimlik
     def bugun(self): return time.strftime("%Y-%m-%d")
     def gunleri_listele(self): return [self.bugun(), time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))]
-    def ayarlari_oku(self): return S.Ayarlar(yayincilar=list(ADLAR), proxy_kullan=True, proxy="http://proxy.example:1080", tespit={}, dinleyici={})
+    def ayarlari_oku(self): return S.Ayarlar(yayincilar=list(ADLAR), proxy_kullan=True, proxy="http://10.29.255.240:1080", tespit={}, dinleyici={})
 
     # ---- durum
     def _yd(self, ad):

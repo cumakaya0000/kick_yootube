@@ -65,6 +65,7 @@ class TamEkran(QObject):
         super().__init__(parent or video)
         self.pencere = pencere; self.video = video; self.gizlenecekler = gizlenecekler
         self.aktif = False; self._kayit = None; self._filtre = None
+        self._cift_tik_t = QTimer(self); self._cift_tik_t.setSingleShot(True); self._cift_tik_t.timeout.connect(self._cift_tik_isle)
 
     # ------------------------------------------------------------ dış API
     def degistir(self):
@@ -76,10 +77,21 @@ class TamEkran(QObject):
         self._filtre = w; w.installEventFilter(self)
 
     def eventFilter(self, o, e):
-        if o is self._filtre and e.type() == QEvent.MouseButtonDblClick and e.button() == Qt.LeftButton:
-            QTimer.singleShot(0, self.degistir)      # olay işlenirken düzeni değiştirme
-            return True
+        # Filtre video widget'ından önce yok edilirken Qt kısa süre eski wrapper'ı
+        # iletebilir. C++ nesnesi geçersizse hiçbir metoda dokunma.
+        if not shiboken6.isValid(self) or not shiboken6.isValid(o): return False
+        if o is self._filtre:
+            try:
+                if e.type() == QEvent.MouseButtonDblClick and e.button() == Qt.LeftButton:
+                    self._cift_tik_t.start(0)      # olay işlenirken düzeni değiştirme; timer QObject ömrüne bağlı
+                    return True
+            except RuntimeError:
+                return False
         return super().eventFilter(o, e)
+
+    def _cift_tik_isle(self):
+        if shiboken6.isValid(self) and shiboken6.isValid(self.video):
+            self.degistir()
 
     def ac(self):
         global _AKTIF

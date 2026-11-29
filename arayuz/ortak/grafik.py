@@ -270,7 +270,7 @@ class HizGrafigi(Ertele, pg.PlotWidget):
     def _fare(self, ev):
         pos = ev[0]
         if len(self._x) < 2 or not self.pi.vb.sceneBoundingRect().contains(pos):
-            self.dikey.hide(); self.imlec.setData([], []);
+            self.dikey.hide(); self.imlec.setData([], []); 
             if not self.ipucu.underMouse(): pass
             return
         nokta = self.pi.vb.mapSceneToView(pos); i = int(np.clip(np.searchsorted(self._x, nokta.x()), 0, len(self._x) - 1))

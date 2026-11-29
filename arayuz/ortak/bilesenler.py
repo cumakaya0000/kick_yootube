@@ -465,7 +465,7 @@ class ChatAkisi(Ertele, QFrame):
                 self._idler.add(i)
                 if len(self._idler) > 1500: self._idler = set(list(self._idler)[-600:])
             yeni.append(m)
-        if not self.hizali: self.ekle(yeni); return
+        if not self.hizali or self.model.rowCount() == 0: self.ekle(yeni); return
         t = time.monotonic(); self._bekle += [(t, m) for m in yeni]; self._bekle.sort(key=lambda x: getattr(x[1], "zaman", 0)); self._zaman()
     def _hizali_birak(self, hepsi=False):
         if not self._bekle: return
@@ -474,7 +474,7 @@ class ChatAkisi(Ertele, QFrame):
         except Exception: pdt = None
         cik = []; kal = []
         for t, m in self._bekle:
-            if hepsi or pdt is None or getattr(m, "zaman", 0) <= pdt or simdi - t > 15.0: cik.append(m)
+            if hepsi or pdt is None or getattr(m, "zaman", 0) <= pdt or simdi - t > 3.0: cik.append(m)
             else: kal.append((t, m))
         self._bekle = kal
         if cik: self.ekle(cik)

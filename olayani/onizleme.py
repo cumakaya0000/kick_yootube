@@ -43,7 +43,7 @@ KART_TAM_MAX = 400_000
 KART_BAYT_ORTALAMA = 38_000   # ölçüm: 24 KB Range + 14 KB playlist
 DETAY_MB_SAAT = 324.0         # ölçüm: 360p30, ~5,4 MB/dk
 PTS_KAYMA = 0.033             # Kick/IVS parça PTS'i = oturum süresi + 0,033 sn
-ATLAMA_PAYI_SN = 4.0
+ATLAMA_PAYI_SN = 25.0
 TR = timezone(timedelta(hours=3))
 
 
@@ -434,11 +434,25 @@ class Vekil:
                     return self._hata(c, 502)
                 c.sendall(yanit)                    # 200 Connection established
             else:
-                adresler = [x[4][0] for x in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+                infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+                adresler = [x[4][0] for x in infos]
                 if not adresler or any(self._ozel_ip(a) for a in adresler):
                     log.warning("özel/loopback adrese çözülen alan reddedildi: %s", host[:60])
                     return self._hata(c, 403)
-                u = socket.create_connection((adresler[0], 443), timeout=20)     # çözülen IP'ye bağlan (DNS değişimi yok)
+                # IPv4 adreslerini öne alarak sırayla bağlanmayı dene
+                sirali_adresler = sorted(set(adresler), key=lambda ip: 1 if ":" in ip else 0)
+                u = None
+                son_hata = None
+                for hedef_ip in sirali_adresler:
+                    try:
+                        u = socket.create_connection((hedef_ip, 443), timeout=15)
+                        break
+                    except OSError as e:
+                        son_hata = e
+                        continue
+                if not u:
+                    log.warning("hedefe bağlanılamadı (%s): %s", host[:60], son_hata)
+                    return self._hata(c, 502)
                 c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
             with self._acik_k:
                 self._acik.add(u)
@@ -996,7 +1010,7 @@ class Yonetici:
                     "chat_kaymasi_sn": 0.0, "chat_gecikmesi_sn": self.chat_gecikmesi(k)}
         pdt = float(time_pos) + fark
         ham = time.time() + self.saat.deger - pdt
-        if ham < -3.0 or ham > 180.0:      # eşleme tutmuyor (rebase-start-time=no kullanılmıyor ya da yayın yeniden başladı)
+        if ham < -60.0 or ham > 300.0:      # eşleme tutmuyor (rebase-start-time=no kullanılmıyor ya da yayın yeniden başladı)
             log.warning("konum eşlemesi tutarsız (%s): time_pos=%.1f fark=%.1f ham_geride=%.1f", slug, float(time_pos), fark, ham)
             return {"gecerli": False, "oynatilan_pdt": pdt, "canli_geride_sn": 0.0, "en_dusuk_geride_sn": 0.0, "atla": False,
                     "chat_kaymasi_sn": 0.0, "chat_gecikmesi_sn": self.chat_gecikmesi(k), "geride_ham_sn": round(ham, 1)}
@@ -1181,7 +1195,7 @@ _BEYAZ = "protocol_whitelist=%{}%{}".format(len("https,tls,tcp,crypto,http"), "h
 MPV_SECENEKLERI = {
     "config": "no", "load-unsafe-playlists": "no", "input-ipc-server": "", "input-default-bindings": "no",
     "input-conf": "/dev/null", "osc": "no", "osd-level": "0", "load-scripts": "no", "ytdl": "no",
-    "profile": "low-latency", "cache": "no", "demuxer-max-bytes": "4MiB", "demuxer-readahead-secs": "2",
+    "profile": "low-latency", "cache": "yes", "demuxer-max-bytes": "32MiB", "demuxer-readahead-secs": "10",
     "demuxer-lavf-o": "live_start_index=-1," + _BEYAZ, "stream-lavf-o": _BEYAZ,
     "rebase-start-time": "no", "network-timeout": "15", "audio": "no", "mute": "yes",
     # Donanım çözme (ölçüldü, libmpv OpenGL render API + Wayland): sıfır-kopya vaapi/nvdec BU bağlamda çalışmaz (hwdec-current=no),

@@ -60,6 +60,9 @@ class Depo(QObject):
     # ------------------------------------------------------------ yaşam
     def baslat_yoklama(self):
         self._yayincilari_oku()
+        # Yayın canlılık durumu dinleyici yanıtından bağımsız yenilensin.
+        # Dinleyici kapalı/yavaş olsa bile ana ekrandaki kartlar güncel kalır.
+        self._yayin_yenile(zorla=True)
         for f in (self._durum_yokla, self._ist_yokla, self._olay_yokla, self._akis_yokla, self._bildirim_oku):
             f()
         for t in (self.t_durum, self.t_ist, self.t_olay, self.t_akis): t.start()

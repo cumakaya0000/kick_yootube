@@ -130,7 +130,8 @@ def kesit_baslat(klasor):
     if k.get("durum") == "calisiyor" and k.get("pid") and _surec_var_mi(k["pid"]):
         return k["pid"]
     _durum_yaz(klasor, "kesit", durum="bekliyor", baslangic=time.time(), bitis=None, mesaj="Başlatılıyor.")
-    py = KOD / ".venv" / "bin" / "python"
+    py = (KOD / ".venv" / "Scripts" / "python.exe" if os.name == "nt"
+          else KOD / ".venv" / "bin" / "python")
     (KOK / "logs").mkdir(exist_ok=True)
     cikti = open(KOK / "logs" / "kesit_isle.log", "ab")
     try:

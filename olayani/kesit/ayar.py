@@ -67,8 +67,8 @@ def dogrula(a):
     say("hiz_siniri_kbps", 0, 100000, "Hız sınırı (KB/s)")
     say("baslama_gecikmesi_sn", 0, 120, "Başlama gecikmesi (sn)")
     say("gunluk_sinir_mb", 100, 1000000, "Günlük indirme sınırı (MB)")
-    if "kalite" in a and a["kalite"] not in ("en_yuksek", "1080", "720"):
-        h["kalite"] = "Kalite en yüksek, 1080 ya da 720 olmalı."
+    if "kalite" in a and a["kalite"] not in ("en_yuksek", "1080", "720", "480"):
+        h["kalite"] = "Kalite en yüksek, 1080, 720 ya da 480 olmalı."
     for alan in ("acik", "izleyici_klipleri"):
         if alan in a and not isinstance(a[alan], bool):
             h[alan] = "Açık ya da kapalı olmalı."

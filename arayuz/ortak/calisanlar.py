@@ -16,11 +16,16 @@ class _Dagitici(QObject):
         except RuntimeError: pass     # pencere kapanmış olabilir
         except BaseException: _log.exception("Arka plan sonucunu arayüze aktaran callback hata verdi")
 
-_dag = None
+_dag = _Dagitici()
+_dag.sonuc.connect(_dag._al)
+
+
 def _dagitici():
-    global _dag
-    if _dag is None:
-        _dag = _Dagitici(); _dag.sonuc.connect(_dag._al)
+    """Ana thread'de yaşayan dağıtıcı. Modül ilk içe aktarıldığında (ana thread) oluşturulur.
+
+    Daha önce tembel oluşturuluyordu; ilk çağrı bir işçi thread'den gelirse QObject o thread'e bağlanıyor,
+    sinyal de aynı thread'de doğrudan çalışıyor ve arayüz geri çağrıları yanlış thread'de Qt/shiboken
+    erişim ihlaline (shiboken6.abi3.dll, c0000005) yol açabiliyordu."""
     return _dag
 
 class _Is(QRunnable):

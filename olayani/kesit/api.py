@@ -113,7 +113,8 @@ def motor_baslat():
     pid = motor_pid()
     if pid:
         return pid
-    py = KOD / ".venv" / "bin" / "python"
+    py = (KOD / ".venv" / "Scripts" / "python.exe" if os.name == "nt"
+          else KOD / ".venv" / "bin" / "python")
     (KOK / "logs").mkdir(exist_ok=True)
     o.KLASOR.mkdir(parents=True, exist_ok=True, mode=0o700)
     cikti = open(KOK / "logs" / "kesit_cikti.log", "ab")

@@ -281,7 +281,9 @@ class Dinleyici:
             id_slug = {str(k["broadcaster_user_id"]): s for s, k in self.kanallar.items()}
             mevcut = {}
             for a in self.api.abonelikler():
-                if a.get("event") == OLAY and str(a.get("broadcaster_user_id")) in id_slug:
+                ev = a.get("event") or a.get("events")
+                ev_eslesir = (ev == OLAY) if isinstance(ev, str) else (OLAY in ev if isinstance(ev, list) else False)
+                if ev_eslesir and str(a.get("broadcaster_user_id")) in id_slug:
                     mevcut.setdefault(id_slug[str(a["broadcaster_user_id"])], []).append(a["id"])
             fazla = [i for idler in mevcut.values() for i in idler[1:]]
             if fazla:

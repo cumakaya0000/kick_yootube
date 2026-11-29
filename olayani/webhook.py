@@ -30,6 +30,35 @@ ZAMAN_TOLERANSI_SN = 600   # Kick zaman damgası yerel saatten en fazla bu kadar
 GORULEN_DOSYA = DURUM_KLASORU / "gorulen_idler"
 
 
+def _parse_zaman(iso):
+    if not iso:
+        return None
+    s = str(iso).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    if "." in s:
+        p = s.split(".", 1)
+        sub = p[1]
+        tz = ""
+        if "+" in sub:
+            sub, tz = sub.split("+", 1)
+            tz = "+" + tz
+        elif "-" in sub:
+            sub, tz = sub.split("-", 1)
+            tz = "-" + tz
+        sub = sub[:6].ljust(6, "0")
+        s = p[0] + "." + sub + (tz if tz else "+00:00")
+    elif "+" not in s and "-" not in s[10:]:
+        s = s + "+00:00"
+    try:
+        return datetime.fromisoformat(s).timestamp()
+    except (ValueError, TypeError):
+        try:
+            return float(iso)
+        except (ValueError, TypeError):
+            return None
+
+
 class JSONLYazici:
     """data/chat_logs/<yayinci>/<YYYY-MM-DD>.jsonl (tarih UTC değil yerel saate göre)."""
 
@@ -103,27 +132,20 @@ class Alici:
             pass
 
     def zaman_taze_mi(self, ts):
-        try:
-            t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            if t.tzinfo is None:
-                t = t.replace(tzinfo=timezone.utc)
-            return abs(time.time() - t.timestamp()) <= ZAMAN_TOLERANSI_SN
-        except (ValueError, AttributeError):
-            try:
-                return abs(time.time() - float(ts)) <= ZAMAN_TOLERANSI_SN
-            except (TypeError, ValueError):
-                return False
+        val = _parse_zaman(ts)
+        if val is None:
+            return False
+        return abs(time.time() - val) <= ZAMAN_TOLERANSI_SN
 
     def _say(self, anahtar):
         with self.kilit:
             self.istatistik[anahtar] += 1
 
     def _gecikme_kaydet(self, slug, created_at):
-        try:
-            t = datetime.fromisoformat(created_at[:26].rstrip("Z") + "+00:00")
-        except (TypeError, ValueError):
+        t_val = _parse_zaman(created_at)
+        if t_val is None:
             return
-        g = (datetime.now(timezone.utc) - t).total_seconds()
+        g = time.time() - t_val
         with self.kilit:
             if self.en_kucuk_gecikme is None or g < self.en_kucuk_gecikme:
                 self.en_kucuk_gecikme = g
@@ -173,7 +195,15 @@ class Alici:
             return
         self._gorulen_yaz(mid)
         veri = json.loads(govde)
-        slug = ((veri.get("broadcaster") or {}).get("channel_slug") or "bilinmeyen").lower()
+        bc = veri.get("broadcaster") or {}
+        slug = (
+            bc.get("channel_slug")
+            or bc.get("username")
+            or bc.get("slug")
+            or veri.get("broadcaster_username")
+            or veri.get("broadcaster_slug")
+            or "bilinmeyen"
+        ).lower()
         if not SLUG_RE.fullmatch(slug):
             slug = "bilinmeyen"
         self.yazici.yaz(slug, {

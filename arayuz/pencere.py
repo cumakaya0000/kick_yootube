@@ -245,12 +245,14 @@ class AnaPencere(QWidget):
         nav_alani = QWidget(m); nav_alani.setFixedHeight(200)
         nav_v = QVBoxLayout(nav_alani); nav_v.setContentsMargins(0, 0, 0, 0); nav_v.setSpacing(0); nav_v.setAlignment(Qt.AlignTop)
         self.nav = {}
-        for kod, ad, ik, ks in (("ana", "Ana Ekran", "layout-dashboard", "Ctrl+1"), ("olaylar", "Olaylar", "list-checks", "Ctrl+2"), ("ayarlar", "Ayarlar", "settings", "Ctrl+3")):
+        for kod, ad, ik, ks in (("ana", "Ana Ekran", "layout-dashboard", "Ctrl+1"), ("olaylar", "Olaylar", "list-checks", "Ctrl+2")):
             b = MenuOgesi(ad, ik, ks); b.clicked.connect(lambda _=False, k=kod: self.gezin(k)); nav_v.addWidget(b); self.nav[kod] = b
         yt = MenuOgesi("YouTube", "youtube", ""); yt.setToolTip("YouTube sayfası"); yt.setAccessibleName("YouTube sayfasını aç")
         yt.clicked.connect(lambda: self.gezin("youtube")); nav_v.addWidget(yt); self.nav["youtube"] = yt
         ig = MenuOgesi("Instagram", "instagram", ""); ig.setToolTip("Instagram sayfası"); ig.setAccessibleName("Instagram sayfasını aç")
         ig.clicked.connect(lambda: self.gezin("instagram")); nav_v.addWidget(ig); self.nav["instagram"] = ig
+        ay = MenuOgesi("Ayarlar", "settings", "Ctrl+3")
+        ay.clicked.connect(lambda: self.gezin("ayarlar")); nav_v.addWidget(ay); self.nav["ayarlar"] = ay
         self.nav_alani = nav_alani
         nav_yeri = QWidget(); nav_yeri.setFixedHeight(200); v.addWidget(nav_yeri)
         nav_alani.setGeometry(0, 0, 64, 200); nav_alani.raise_()
@@ -349,6 +351,7 @@ class AnaPencere(QWidget):
     def _baglan(self):
         d = self.depo
         d.durum_degisti.connect(self._durum); d.istatistik_degisti.connect(self._ist); d.yayincilar_degisti.connect(self._yayincilar_kur)
+        d.yayin_degisti.connect(lambda *_: self._menu_degerleri())
         d.olaylar_degisti.connect(self._olay_sayisi); d.islem_bitti.connect(self._islem_bitti); d.bildirimler_degisti.connect(lambda l: self._zil_sayi(self._zil_say_yedek()))
         d.baglanti_sorunu.connect(lambda m: self.toast("hata", "Veriler okunamadı", m))
         self._yayincilar_kur(d.yayincilar); self._durum(d.durum) if d.durum else self._cipleri_yaz()
@@ -508,7 +511,7 @@ class AnaPencere(QWidget):
         d = self.depo.durum; ist = self.depo.ist; dar = self.width() - T.MENU_GENISLIK < 1100
         c = self.cipler
         if d is None:
-            c["dinleyici"].ayarla("Dinleyici…", "bilgi");
+            c["dinleyici"].ayarla("Dinleyici…", "bilgi"); 
         else:
             ds = d.durum
             if ds == "calisiyor":
@@ -722,7 +725,7 @@ class AnaPencere(QWidget):
                     sira = ["tunel", "abonelik", "dinleme"]; i = sira.index(kod); a = sira.index(d.adim) if d.adim in sira else 0
                     v.addWidget(etiket(("✓ " if i < a else ("… " if i == a else "   ")) + ad, "govde", T.CANLI if i < a else (T.YAZI if i == a else T.YAZI3)))
             if d.durum == "calisiyor": satir("Çalışma süresi", self._dinleme_suresi())
-            if d.sayac: satir("Geçerli mesaj", B.sayi(d.sayac.gecerli));
+            if d.sayac: satir("Geçerli mesaj", B.sayi(d.sayac.gecerli)); 
             b = self.dugme_dinleme(40); v.addWidget(b)
             if d.uyarilar:
                 v.addWidget(Ayirac()); v.addWidget(etiket("SON UYARILAR", "mikro", T.YAZI3))
@@ -888,6 +891,10 @@ class AnaPencere(QWidget):
         self.tepsi.setToolTip("Olay Anı · " + {"calisiyor": "dinliyor", "aciliyor": "açılıyor", "hata": "hata"}.get(d.durum, "dinleyici kapalı"))
 
     def one_getir(self, belirtec=None):
+        simdi = time.monotonic()
+        if not belirtec and simdi - getattr(self, "_son_one_getir", 0.0) < 2.0:
+            return            # art arda gelen "aç" istekleri (ör. döngüdeki başlatıcı) pencereyi titretmesin
+        self._son_one_getir = simdi
         self.show(); self.setWindowState(self.windowState() & ~Qt.WindowMinimized); self.raise_(); self.activateWindow()
         if belirtec:
             try: self.windowHandle().requestActivate()
@@ -923,8 +930,10 @@ class AnaPencere(QWidget):
                 except Exception as e:
                     log.exception("Çıkışta dinleyici kapatılamadı")
                     hatalar.append(f"Dinleyici: {e}")
-                for ad, fn in (("tünel", getattr(sv, "tunel_durdur", None)),
-                                ("kesit servisi", getattr(sv, "kesit_motoru_durdur", None))):
+                # Tünel tutucu bilerek AÇIK bırakılır: trycloudflare geçici tüneli bağlantı kesilince Cloudflare
+                # tarafından siliniyor; kapatılırsa webhook adresi değişir ve Kick ayarındaki URL bozulur.
+                # Gerekirse kullanıcı Ayarlar ekranından tüneli ayrıca kapatabilir.
+                for ad, fn in (("kesit servisi", getattr(sv, "kesit_motoru_durdur", None)),):
                     if not fn: continue
                     try:
                         sonuc = fn(zaman_asimi=12)

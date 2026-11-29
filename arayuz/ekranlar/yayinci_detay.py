@@ -4,7 +4,7 @@ import shiboken6
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..ortak import tema as T
 from ..ortak import bicim as B
@@ -15,6 +15,8 @@ from ..ortak.canli_video import CanliVideo, EslemeSeridi
 from ..ortak.onizleme_kopru import kopru as _kopru
 from ..ortak.bekci_bandi import BekciBandi
 from ..ortak.tam_ekran import TamEkran
+from .. import kesit_depo as KD
+from .. import depo_f2 as D
 
 
 class AnSatiri(QPushButton):
@@ -66,9 +68,12 @@ class YayinciDetay(Sayfa):
         vk = Kart(); vkl = QVBoxLayout(vk); vkl.setContentsMargins(0, 0, 0, 0); vkl.setSpacing(0)
         self.video_yeri = QWidget(); self.video_yeri.setMinimumSize(280, 158); vkl.addWidget(self.video_yeri); vv.addWidget(vk)
         self.video = pencere.mini_oynatici_kur(depo, self.kopru, self, self.video_yeri); self.mini_oynatici = pencere._mini_oynatici
+        # Oynatıcı ana pencere üzerinde ayrı bir katman olduğundan, QScrollArea
+        # sayfayı kaydırırken yer tutucuyla birlikte kendiliğinden hareket etmez.
+        # Her kaydırmada yeniden hizala ki video sayfanın üstünde sabit kalmasın.
+        self.verticalScrollBar().valueChanged.connect(lambda *_: self.mini_oynatici.detay_yerles())
         self.esleme = EslemeSeridi(); vv.addWidget(self.esleme); sol.addWidget(self.video_kutu); self.video_kutu.setVisible(self.kopru.var_mi)
-        self.video.chat_zamani_kaynagi = self.chat.en_yeni_zaman if hasattr(self, 'chat') else None
-        self.tam = TamEkran(pencere, self.video); self.tam.cift_tik_baglan(); self.video.tam_ekran_istendi.connect(self.tam.degistir)   # ortak/tam_ekran.py
+        self.tam = TamEkran(pencere, self.video); self.tam.cift_tik_baglan(); self.tam.degisti.connect(self.mini_oynatici.tam_ekran_degisti); self.video.tam_ekran_istendi.connect(self.tam.degistir)   # ortak/tam_ekran.py
         self.video.durum_degisti.connect(self._video_durum); self.video.geride_degisti.connect(self.esleme.geride_ata)
         self.video.kayma_degisti.connect(self.esleme.kayma_ata); self.video.ayarlara_git.connect(lambda: self.pencere.gezin("ayarlar", bolum="onizleme"))
         self.kopru.durum_degisti.connect(self._oz_durum); self.kopru.chat_geldi.connect(self._oz_chat); self.kopru.aktif_degisti.connect(self._oz_aktif)
@@ -98,14 +103,34 @@ class YayinciDetay(Sayfa):
         # chat paneli
         ck = Kart(); ck.setMinimumHeight(420); cv = QVBoxLayout(ck); cv.setContentsMargins(0, 0, 0, 0); cv.setSpacing(0)
         ch = QHBoxLayout(); ch.setContentsMargins(16, 12, 12, 10); self.chat_baslik = etiket("Canlı chat", "baslik2"); ch.addWidget(self.chat_baslik); ch.addStretch(1)
-        self.dur = Dugme("Durdur", "hayalet", "pause", 36); self.dur.clicked.connect(self._durdur_devam); ch.addWidget(self.dur); cv.addLayout(ch); cv.addWidget(Ayirac())
-        self.uyari_cubugu = etiket("", "kucuk", T.YAZI2); self.uyari_cubugu.setContentsMargins(16, 6, 16, 6); self.uyari_cubugu.setWordWrap(True); self.uyari_cubugu.setTextFormat(Qt.RichText); self.uyari_cubugu.setTextInteractionFlags(Qt.LinksAccessibleByMouse); self.uyari_cubugu.linkActivated.connect(lambda _url: self.pencere.gezin("ayarlar", bolum="tunel")); self.uyari_cubugu.hide(); cv.addWidget(self.uyari_cubugu)
+        self.dur = Dugme("Durdur", "hayalet", "pause", 36); self.dur.clicked.connect(self._durdur_devam); ch.addWidget(self.dur); cv.addLayout(ch)
+        try: ka = KD.kesit_ayarlari()
+        except Exception: ka = {"acik": True, "kalite": "en_yuksek"}
+        self._kesit_acik = bool(ka.get("acik", True)); self._kesit_kaydediliyor = False
+        kh = QHBoxLayout(); kh.setContentsMargins(12, 0, 12, 8); kh.setSpacing(8)
+        kh.addStretch(1)
+        kh.addWidget(etiket("Kalite", "kucuk", T.YAZI2))
+        self.kesit_kalite = QComboBox()
+        for kod, ad_k in (("en_yuksek", "En yüksek"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")):
+            self.kesit_kalite.addItem(ad_k, kod)
+        self.kesit_kalite.setFixedSize(94, 32); self.kesit_kalite.setToolTip("Yeni otomatik kesitlerin indirme kalitesi")
+        self.kesit_kalite.setStyleSheet(f"QComboBox{{background:{T.KART};color:{T.YAZI};border:1px solid {T.CIZGI};border-radius:7px;padding:3px 6px;}} QComboBox QAbstractItemView{{background:{T.KART};color:{T.YAZI};selection-background-color:{T.SARI};}}")
+        qi = self.kesit_kalite.findData(str(ka.get("kalite", "1080")))
+        self.kesit_kalite.setCurrentIndex(qi if qi >= 0 else 0)
+        self.kesit_kalite.currentIndexChanged.connect(self._kesit_kalite_degisti); kh.addWidget(self.kesit_kalite)
+        self.kesit_dugme = Dugme("Kesit almaya başla", "birincil", "download", 36)
+        self.kesit_dugme.clicked.connect(self._kesit_ac_kapat); kh.addWidget(self.kesit_dugme)
+        cv.addLayout(kh); cv.addWidget(Ayirac()); self._kesit_dugme_yenile()
+        self.uyari_cubugu = etiket("", "kucuk", T.YAZI2); self.uyari_cubugu.setContentsMargins(16, 6, 16, 6); self.uyari_cubugu.setMinimumHeight(36); self.uyari_cubugu.setWordWrap(True); self.uyari_cubugu.setTextFormat(Qt.RichText); self.uyari_cubugu.setTextInteractionFlags(Qt.LinksAccessibleByMouse); self.uyari_cubugu.linkActivated.connect(lambda _url: self.pencere.gezin("ayarlar", bolum="tunel")); self.uyari_cubugu.hide(); cv.addWidget(self.uyari_cubugu)
         self.chat = ChatAkisi(500); self.chat.durum.connect(self._chat_durum); self.chat.devam_istendi.connect(self._devam_geldi); cv.addWidget(self.chat, 1)
+        self.video.chat_zamani_kaynagi = self.chat.en_yeni_zaman
         cv.addWidget(Ayirac()); self.chat_alt = etiket("", "kucuk", T.YAZI2); self.chat_alt.setContentsMargins(16, 8, 16, 8); cv.addWidget(self.chat_alt)
         self.chat_kart = ck; sag.addWidget(ck, 1); self.chat_dur = False
         self.seg.setEnabled(True)
         d = depo; d.istatistik_degisti.connect(self._yaz); d.durum_degisti.connect(self._yaz); d.olaylar_degisti.connect(lambda l: self._anlar_yaz())
+        d.durum_degisti.connect(self._kesit_dugme_yenile)
         d.yayin_degisti.connect(self._yaz); d.chat_ilk.connect(self._chat_ilk); d.chat_yeni.connect(self._chat_yeni)
+        self.pencere.kesit.motor_degisti.connect(self._kesit_dugme_yenile)
         self.sinif_degisti.connect(self._duzen)
         self.t = QTimer(self); self.t.timeout.connect(self._yaz); self.t.start(2000)
 
@@ -116,6 +141,15 @@ class YayinciDetay(Sayfa):
     def ac(self, ad=None, an_no=None, **_):
         if ad and ad != self.ad:
             self.ad = ad; self.chat.hizali_ata(False); self.chat.ilk_yukle([]); self.chat.bos_metin("Mesajlar yükleniyor…"); self._chat_sayac = 0
+            try:
+                ka = KD.kesit_ayarlari(); self._kesit_ayarlar = ka
+                self._kesit_acik = bool(ka.get("acik", True) and ka.get("yayincilar", {}).get(ad, True))
+                self.kesit_kalite.blockSignals(True)
+                qi = self.kesit_kalite.findData(str(ka.get("kalite", "en_yuksek")))
+                if qi >= 0: self.kesit_kalite.setCurrentIndex(qi)
+                self.kesit_kalite.blockSignals(False); self._kesit_dugme_yenile()
+            except Exception:
+                self.kesit_kalite.blockSignals(False)
             self.depo.chat_izle(ad)
         elif ad: self.depo.chat_izle(ad)
         self.chat.duraklat(False); self.chat_dur = False; self.dur.metin_ata("Durdur"); self.dur.ikon_ata("pause")
@@ -156,6 +190,80 @@ class YayinciDetay(Sayfa):
         if kanal == self.ad: self.esleme.kesit_ata(d.get("kesit_iniyor"))
     def _oz_chat(self, kanal, l):
         if kanal == self.ad: self.chat.canli_ekle(l); self._bos_metni()
+
+    def _kesit_dugme_yenile(self, *_):
+        m = getattr(getattr(self.pencere, "kesit", None), "motor", None)
+        devam = self._kesit_acik and m and m.durum == "duraklatildi" and m.neden == "kullanici"
+        dinleyici_hazir = self.depo.dinleyici_calisiyor()
+        acik = self._kesit_acik and dinleyici_hazir and not devam
+        self.kesit_dugme.metin_ata("Kesite devam et" if devam else ("Kesiti durdur" if acik else "Kesit almaya başla"))
+        self.kesit_dugme.ikon_ata("play" if not acik else "square")
+        self.kesit_dugme.setToolTip("Bu yayıncıda algılanan olaylar için otomatik kesit indirir; sürekli yayın kaydı değildir. Başlatınca dinleyici, tünel ve webhook hazırlanır. Durdurmak chat dinlemesini kapatmaz.")
+        tur = "ikincil" if acik else "birincil"
+        self.kesit_dugme._tur = tur; self.kesit_dugme.setProperty("tur", tur)
+        self.kesit_dugme.style().unpolish(self.kesit_dugme); self.kesit_dugme.style().polish(self.kesit_dugme)
+
+    def _kesit_kalite_degisti(self, *_):
+        if self._kesit_kaydediliyor: return
+        kalite = str(self.kesit_kalite.currentData() or "1080")
+        self._kesit_ayar_yaz({"kalite": kalite}, lambda: None)
+
+    def _kesit_ayar_yaz(self, alanlar, tamam):
+        self._kesit_kaydediliyor = True
+        self.kesit_kalite.setEnabled(False); self.kesit_dugme.setEnabled(False)
+        def ok(_):
+            if not shiboken6.isValid(self): return
+            self._kesit_kaydediliyor = False; self.kesit_kalite.setEnabled(True); self.kesit_dugme.setEnabled(True)
+            tamam()
+        def hata(e):
+            if not shiboken6.isValid(self): return
+            self._kesit_kaydediliyor = False; self.kesit_kalite.setEnabled(True); self.kesit_dugme.setEnabled(True)
+            self.pencere.toast("hata", "Kesit ayarı kaydedilemedi", D.hata_metni(e))
+        D.arka(KD.kesit_ayarlari_kaydet, dict(alanlar), ok=ok, hata=hata)
+
+    def _kesit_ac_kapat(self):
+        m = getattr(getattr(self.pencere, "kesit", None), "motor", None)
+        devam = self._kesit_acik and m and m.durum == "duraklatildi" and m.neden == "kullanici"
+        yeni = not self._kesit_acik or not self.depo.dinleyici_calisiyor() or bool(devam)
+        if not self.ad: return
+        kanal = self.ad; kalite = str(self.kesit_kalite.currentData() or "en_yuksek")
+        self._kesit_kaydediliyor = True
+        self.kesit_kalite.setEnabled(False); self.kesit_dugme.setEnabled(False)
+        def kaydet():
+            a = KD.kesit_ayarlari(); kanallar = dict(a.get("yayincilar") or {}); kanallar[kanal] = yeni
+            alanlar = {"yayincilar": kanallar, "kalite": kalite}
+            if yeni: alanlar["acik"] = True
+            KD.kesit_ayarlari_kaydet(alanlar)
+            return a
+        def bitti(_):
+            if not shiboken6.isValid(self): return
+            self._kesit_kaydediliyor = False; self.kesit_kalite.setEnabled(True); self.kesit_dugme.setEnabled(True)
+            self._kesit_acik = yeni; self._kesit_dugme_yenile(); self._kesit_ayar_bitti(yeni)
+        def hata(e):
+            if not shiboken6.isValid(self): return
+            self._kesit_kaydediliyor = False; self.kesit_kalite.setEnabled(True); self.kesit_dugme.setEnabled(True)
+            self.pencere.toast("hata", "Kesit ayarı kaydedilemedi", D.hata_metni(e))
+        D.arka(kaydet, ok=bitti, hata=hata)
+
+    def _kesit_ayar_bitti(self, acik):
+        self._kesit_acik = bool(acik); self._kesit_dugme_yenile()
+        if not acik:
+            self.pencere.toast("bilgi", "Bu yayıncı için kesit durduruldu", "Chat ve webhook dinlemesi açık kalıyor.")
+            return
+        d = self.depo.durum
+        if not self.depo.dinleyici_calisiyor() and not (d and d.durum == "aciliyor"):
+            if d and (d.durum == "hata" or (d.durum == "yanit_vermiyor" and d.calisiyor)):
+                self.depo.tekrar_dene()
+            elif not d or not d.calisiyor:
+                self.depo.dinlemeyi_baslat()
+        def motoru_hazirla():
+            m = KD.motor_durumu()
+            if m.durum == "kapali": KD.kesit_motoru_baslat()
+            elif m.durum == "duraklatildi" and m.neden == "kullanici": KD.kesit_motoru_devam()
+            return KD.motor_durumu()
+        D.arka(motoru_hazirla, ok=lambda *_: self.pencere.kesit.yenile(),
+               hata=lambda e: self.pencere.toast("hata", "Kesit motoru açılamadı", D.hata_metni(e)))
+        self.pencere.toast("bilgi", "Kesit alma başlatıldı", "Dinleyici, tünel ve webhook durumu da hazırlanıyor.")
 
     def eventFilter(self, o, e):
         if o is getattr(self, "sag_yer", None) and e.type() in (QEvent.Move, QEvent.Resize, QEvent.Show): self._chat_yerlestir()

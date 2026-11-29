@@ -1058,7 +1058,7 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         self.proxy_giris.setMinimumWidth(200); self.proxy_giris.setMaximumWidth(300)
         self.proxy_giris.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.proxy_giris.textChanged.connect(self._kontrol)
-        self.s_elle = k.satir("Proxy adresi (elle)", "Otomatik bulunamazsa kullanılır. Örnek: http://proxy.example:1080", self.proxy_giris)
+        self.s_elle = k.satir("Proxy adresi (elle)", "Otomatik bulunamazsa kullanılır. Örnek: http://10.29.255.240:1080", self.proxy_giris)
         s2 = self.s_elle
         self.proxy_hata = _HataEtiketi()
         k.layout_().addWidget(self.proxy_hata)
