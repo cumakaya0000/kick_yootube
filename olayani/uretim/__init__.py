@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..kick_api import KOK
 from ..tespit import sure_yaz
-from . import bekliyor, gorsel, grup, hassas, pdf, veri
+from . import bekliyor, gorsel, grup, hassas, veri
 
 LOG = KOK / "logs" / "uretim.log"
 DURUM = "uretim_durumu.json"
@@ -106,6 +106,8 @@ def _hazirla(klasor):
 
 def olay_klasorunu_doldur(klasor):
     t0 = time.time()
+    from . import pdf
+
     klasor = Path(klasor)
     sonuc = {"klasor": str(klasor), "ciktilar": {}, "hata": None, "sure_sn": 0.0}
     try:
