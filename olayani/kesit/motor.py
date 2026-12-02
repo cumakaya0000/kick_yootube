@@ -689,6 +689,42 @@ class Motor:
             return None, "tepki_belirgin_degil"
         return baslangic_epoch + int(lo / 0.1) * 0.1 + r["tepe_sn"], ""
 
+    def aday_puani_hesapla(self, yol, yayinci, an, genis_on_sn):
+        """Geniş kesitte chat ve ses sinyallerini birleştirir; bileşen yoksa onu atlar."""
+        from ..analiz import chat_sinyal, puan as birlesik_puan, ses_sinyal
+
+        chat = None
+        sinyal = None
+        try:
+            sinyal = chat_sinyal.pencere_sinyali(yayinci, an)
+            chat = sinyal.get("bilesen") if sinyal else None
+        except Exception as e:
+            log.warning("chat sinyali hesaplanamadı (%s): %s", yayinci, e)
+
+        ses = None
+        try:
+            oz = ses_sinyal.saniyelik(yol)
+            adaylar = ses_sinyal.adaylar(oz, n=20, soguma_sn=5)
+            yakin = [a for a in adaylar if abs(a["saniye"] - genis_on_sn) <= min(30, genis_on_sn)]
+            if yakin:
+                ses = max(yakin, key=lambda a: a["puan"])["bilesen"]
+        except Exception as e:
+            log.warning("ses sinyali hesaplanamadı (%s): %s", yayinci, e)
+
+        sonuc = birlesik_puan.puan(chat=chat, ses=ses)
+        ham = sinyal.get("ham", {}) if chat and sinyal else {}
+        uyarilar = []
+        rutin = chat.get("rutin", 0) if chat else None
+        if rutin is not None and rutin >= 0.65:
+            uyarilar.append("rutin_chat")
+        if ham.get("mesaj", 0) >= 20 and ham.get("yazar", 0) <= 2:
+            uyarilar.append("az_katilimci")
+        return {"puan": sonuc["puan"], "bilesen": sonuc["bilesen"], "gerekce": sonuc["gerekce"],
+                "ham": {"mesaj": ham.get("mesaj", 0), "yazar": ham.get("yazar", 0),
+                        "ortak_tepki_yazari": ham.get("en_buyuk_grup_yazar", 0),
+                        "rutin_orani": round(rutin, 3) if rutin is not None else None},
+                "uyarilar": uyarilar}
+
     def kes(self, j, kl, ts, ilk_pdt, p, kismi):
         """Önce geniş pencere (tek indirme), tepki + chat çözümlemesi bu yerel dosyadan, sonra kesit.mp4 aynı segmentlerden."""
         from ..medya import kesim
@@ -735,6 +771,11 @@ class Motor:
             ps.update(tepki_an_sn=round(tep - an, 2), tepki_an_epoch=round(tep, 2))
         if notlar:
             ps["notlar"] = notlar
+        try:
+            ps["degerlendirme"] = self.aday_puani_hesapla(gen_yol, j["yayinci"], an, p["genis_on_sn"])
+        except Exception as e:
+            # Puanlama kesit üretimini durdurmaz; eski akış güvenli yedek olarak kalır.
+            log.warning("aday puanlaması atlandı (%s): %s", j["yayinci"], e)
         hedef = [(gen_yol, an - p["genis_on_sn"], an + p["genis_son_sn"])]
         dosyalar = {"kesit_genis.mp4": {k: vg.get(k) for k in ("sure", "genislik", "yukseklik", "fps", "video", "ses", "boyut")}} if j["genis"] else {}
         gercek = {"kesit_genis.mp4": gbas}

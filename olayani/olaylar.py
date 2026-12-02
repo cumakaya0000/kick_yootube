@@ -92,6 +92,7 @@ def etiket_yaz(c, etiket, sebep=""):
         "sebep": sebep,
         # İleride filtreyi öğrenmek için olayın o anki özellikleri
         "ozellikler": {k: c.get(k) for k in ("tur", "guc", "z", "normal", "tepe_hiz", "pencere_mesaj",
+                                             "etkilesim_puani", "katilimci_sayisi", "tepki_orani",
                                              "klip_sayisi", "en_cok", "vod_sn")},
     }
     ETIKETLER.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +111,9 @@ def meta_yaz(klasor, gun, no, c, etiket):
         "normal_hiz_msj_sn": round(c["normal"], 3) if c.get("normal") else None,
         "tepe_hiz_msj_sn": round(c["tepe_hiz"], 2),
         "pencere_mesaj_sayisi": c["pencere_mesaj"],
+        "etkilesim_puani": c.get("etkilesim_puani", 0.0),
+        "katilimci_sayisi": c.get("katilimci_sayisi", 0),
+        "tepki_orani": c.get("tepki_orani", 0.0),
         "en_cok_yazilanlar": [{"mesaj": m, "adet": n} for m, n in c["en_cok"]],
         "klip_linki_sayisi": c["klip_sayisi"], "klip_linkleri": c["klip_linkleri"],
         "yayin_baslangic": c["yayin_baslangic"], "vod_sn": round(c["vod_sn"], 1) if c["vod_sn"] is not None else None,
