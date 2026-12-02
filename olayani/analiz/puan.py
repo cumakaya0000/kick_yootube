@@ -3,7 +3,7 @@ Girdi bileşenleri 0-1; transkript/LLM alanları hazır (yoksa yok sayılır, a�
 from ..kick_api import ayar_oku
 
 VARSAYILAN = {"chat_hiz": 20, "chat_tepki": 20, "chat_rutin": -5, "ses_yukselme": 15, "ses_bagirma": 10,
-              "ses_onset": 10, "chat_klip": 15, "transkript": 0, "llm": 0}
+              "ses_onset": 10, "chat_klip": 0, "transkript": 0, "llm": 0}
 ADLAR = {"chat_hiz": "chat hızı", "chat_tepki": "chat tepkisi", "ses_yukselme": "ses yükselmesi", "ses_bagirma": "bağırma",
          "ses_onset": "ani ses patlaması", "chat_klip": "izleyici klipleri", "transkript": "konuşma içeriği", "llm": "yorum analizi"}
 
@@ -27,7 +27,7 @@ def bilesenler(chat=None, ses=None, transkript=None, llm=None):
     b = {k: None for k in VARSAYILAN}
     if chat:
         b["chat_hiz"] = chat.get("hiz", 0)
-        tepkiler = sorted((chat.get(k, 0) for k in ("gulme", "sok", "klavye", "buyuk", "emote", "klip")), reverse=True)
+        tepkiler = sorted((chat.get(k, 0) for k in ("gulme", "sok", "klavye", "buyuk", "emote")), reverse=True)
         b["chat_tepki"] = _sinir(0.5 * tepkiler[0] + 0.2 * tepkiler[1] + 0.3 * chat.get("ortak_tepki", 0))
         b["chat_rutin"] = chat.get("rutin", 0)
         # Eski/dış çağrılar klip alanı vermiyorsa bu bileşen ağırlık paydasına
