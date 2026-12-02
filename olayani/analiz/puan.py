@@ -30,7 +30,9 @@ def bilesenler(chat=None, ses=None, transkript=None, llm=None):
         tepkiler = sorted((chat.get(k, 0) for k in ("gulme", "sok", "klavye", "buyuk", "emote", "klip")), reverse=True)
         b["chat_tepki"] = _sinir(0.5 * tepkiler[0] + 0.2 * tepkiler[1] + 0.3 * chat.get("ortak_tepki", 0))
         b["chat_rutin"] = chat.get("rutin", 0)
-        b["chat_klip"] = _sinir(chat.get("klip", 0))
+        # Eski/dış çağrılar klip alanı vermiyorsa bu bileşen ağırlık paydasına
+        # girmesin; chat_sinyal.puanla ise alanı her zaman üretir.
+        b["chat_klip"] = _sinir(chat["klip"]) if "klip" in chat else None
     if ses:       # z-puanı 0 → 0, 6 ve üstü → 1
         b["ses_yukselme"] = _sinir(ses.get("yukselme", 0) / 6.0)
         b["ses_bagirma"] = _sinir(ses.get("bagirma", 0) / 6.0)
