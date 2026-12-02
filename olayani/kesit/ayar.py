@@ -4,12 +4,15 @@ import os
 import yaml
 
 from ..kick_api import KOK
+from .yayin_puani import VARSAYILAN_AGIRLIKLAR
 
 CONFIG = KOK / "config.yaml"
 VARSAYILAN = {"acik": True, "yayincilar": {}, "on_pay_sn": 25, "son_pay_sn": 5, "min_sure_sn": 20, "max_sure_sn": 45,
               "genis_on_sn": 60, "genis_son_sn": 30, "isaret_esigi": 20, "kalite": "en_yuksek", "saatlik_sinir": 20,
               "hiz_siniri_kbps": 0, "izleyici_klipleri": True, "baslama_gecikmesi_sn": 10, "gunluk_sinir_mb": 3000,
-              "hedef_sure_sn": 30, "mantikli_sinirlar": True, "whisper_sinirlar": True}
+              "hedef_sure_sn": 30, "mantikli_sinirlar": True, "whisper_sinirlar": True,
+              "yayin_puani_agirlik": VARSAYILAN_AGIRLIKLAR.copy(), "yayin_a_esik": 75, "yayin_b_esik": 52,
+              "kanca_yazisi": False}
 # Eski (2026-11-23) ad -> yeni ad. Eski config.yaml okunabilir kalır; kesit_sonra_sn / genis_sonra_sn'nin anlamı değiştiği
 # için yalnız genis_sonra_sn taşınır (kesit_sonra_sn sabit bitişti, artık yok → yok sayılır).
 ESKI_AD = {"kesit_once_sn": "on_pay_sn", "genis_once_sn": "genis_on_sn", "genis_sonra_sn": "genis_son_sn"}
@@ -69,15 +72,23 @@ def dogrula(a):
     say("baslama_gecikmesi_sn", 0, 120, "Başlama gecikmesi (sn)")
     say("gunluk_sinir_mb", 100, 1000000, "Günlük indirme sınırı (MB)")
     say("hedef_sure_sn", 15, 40, "Hedef kesit süresi (sn)")
+    say("yayin_a_esik", 0, 100, "Yayın A sınıfı eşiği")
+    say("yayin_b_esik", 0, 100, "Yayın B sınıfı eşiği")
+    if a.get("yayin_a_esik", 75) < a.get("yayin_b_esik", 52):
+        h["yayin_a_esik"] = "A sınıfı eşiği, B sınıfı eşiğinden düşük olamaz."
     if "kalite" in a and a["kalite"] not in ("en_yuksek", "1080", "720", "480"):
         h["kalite"] = "Kalite en yüksek, 1080, 720 ya da 480 olmalı."
-    for alan in ("acik", "izleyici_klipleri", "mantikli_sinirlar", "whisper_sinirlar"):
+    for alan in ("acik", "izleyici_klipleri", "mantikli_sinirlar", "whisper_sinirlar", "kanca_yazisi"):
         if alan in a and not isinstance(a[alan], bool):
             h[alan] = "Açık ya da kapalı olmalı."
     if "yayincilar" in a:
         y = a["yayincilar"]
         if not isinstance(y, dict) or any(not isinstance(v, bool) for v in y.values()):
             h["yayincilar"] = "Yayıncı listesi {ad: açık/kapalı} olmalı."
+    if "yayin_puani_agirlik" in a:
+        w = a["yayin_puani_agirlik"]
+        if not isinstance(w, dict) or any(k not in VARSAYILAN_AGIRLIKLAR or isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for k, v in w.items()):
+            h["yayin_puani_agirlik"] = "Yayın puanı ağırlıkları bilinen alanlar için sıfır veya pozitif sayı olmalı."
     tam = {**oku(), **{k: v for k, v in a.items() if k in VARSAYILAN}}
 
     def hata(alan, ileti):

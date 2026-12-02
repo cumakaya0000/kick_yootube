@@ -198,7 +198,8 @@ class Motor:
         hazir = [j for j in self.isler if not j.get("aktif") and j["sonraki"] <= t]
         if not hazir:
             return None
-        return min(hazir, key=lambda j: (j["tur"] == "klip", not j["elle"], -j["puan"], j["an"]))
+        return min(hazir, key=lambda j: (j["tur"] == "klip", not j["elle"],
+                                         -float(j.get("yayin_puani", j["puan"])), j["an"]))
 
     # ------------------------------------------------------------------ keşif
     def aday_mi(self, bilgi, ay):
@@ -737,9 +738,14 @@ class Motor:
         gecici.unlink(missing_ok=True)
         return False
 
-    def aday_puani_hesapla(self, yol, yayinci, an, genis_on_sn):
-        """Geniş kesitte chat ve ses sinyallerini birleştirir; bileşen yoksa onu atlar."""
-        from ..analiz import chat_sinyal, puan as birlesik_puan, ses_sinyal
+    def aday_puani_hesapla(self, yol, yayinci, an, genis_on_sn, *, olay_ofset=None, kesit_bas=0,
+                           kesit_bit=None, tepki_ofset=None, segmentler=None, sinir_sonuc=None):
+        """Geniş dosyanın olay öncesi sakin ses tabanını kullanıp yayın potansiyelini ölçer.
+
+        Bu heuristik başlangıç tahminidir; gerçek izlenme verisiyle ölçülüp ayarlanmalıdır.
+        """
+        from ..analiz import chat_sinyal, ses_sinyal
+        from . import yayin_puani as yp
 
         chat = None
         sinyal = None
@@ -749,29 +755,85 @@ class Motor:
         except Exception as e:
             log.warning("chat sinyali hesaplanamadı (%s): %s", yayinci, e)
 
+        ozellik = {"chat_tepki": 0, "katilimci": 0, "ortak_tepki": 0, "ses_tepki": 0,
+                   "kanca": 0, "butunluk": 0, "konusma": 0, "hareket": 0,
+                   "rutin_cezasi": 0, "spam_cezasi": 0, "sessizlik_cezasi": 0,
+                   "muzik_cezasi": 0, "tekrar_cezasi": 0, "hassas_cezasi": 0}
+        if chat:
+            cb = chat
+            ozellik["chat_tepki"] = max(cb.get(k, 0) for k in ("gulme", "sok", "klavye", "buyuk", "emote"))
+            ozellik["katilimci"] = min(1.0, float(sinyal.get("ham", {}).get("yazar", 0)) / 12)
+            ozellik["ortak_tepki"] = cb.get("ortak_tepki", 0)
+            ozellik["rutin_cezasi"] = cb.get("rutin", 0)
+            ham = sinyal.get("ham", {})
+            if ham.get("mesaj", 0) >= 20 and ham.get("yazar", 0) <= 2:
+                ozellik["spam_cezasi"] = 1
+            try:
+                from ..uretim import hassas
+                ms = chat_sinyal.veri.pencere_mesajlari(yayinci, an - 25, an + 10)
+                ozellik["hassas_cezasi"] = float(any(hassas.isaretler(m.get("icerik", "")) for m in ms))
+            except Exception:
+                pass
+
         ses = None
+        aktivite = 0.0
+        hook = ""
+        olay_ofset = float(olay_ofset if olay_ofset is not None else genis_on_sn)
         try:
             oz = ses_sinyal.saniyelik(yol)
-            adaylar = ses_sinyal.adaylar(oz, n=20, soguma_sn=5)
-            yakin = [a for a in adaylar if abs(a["saniye"] - genis_on_sn) <= min(30, genis_on_sn)]
-            if yakin:
-                ses = max(yakin, key=lambda a: a["puan"])["bilesen"]
+            import numpy as np
+            db = np.asarray(oz.get("rms_db", []), dtype=float)
+            aki = np.asarray(oz.get("aki", []), dtype=float)
+            taban_i = np.arange(len(db)) < max(0, int(olay_ofset))
+            taban = db[taban_i & (np.arange(len(db)) >= max(0, int(olay_ofset) - 25))]
+            if len(taban) < 3:
+                taban = db[taban_i]
+            medyan = float(np.median(taban)) if len(taban) else -55.0
+            delta = db - medyan
+            aktivite = float(np.mean(delta[max(0, int(kesit_bas)):int(kesit_bit or len(db))] > 6)) if len(db) else 0.0
+            reaction = delta[max(0, int(olay_ofset)):min(len(db), int(olay_ofset) + 20)]
+            ses_p = max(0.0, min(1.0, (float(np.max(reaction)) if len(reaction) else 0.0) / 15.0))
+            ozellik["ses_tepki"] = ses_p
+            bas = max(0, int(kesit_bas)); bit = min(len(db), bas + 3)
+            hook_delta = float(np.mean(db[bas:bit]) - medyan) if bit > bas else 0.0
+            ozellik["kanca"] = max(0.0, min(1.0, hook_delta / 12.0))
+            if len(db):
+                klipdb = db[max(0, int(kesit_bas)):int(kesit_bit or len(db))]
+                ozellik["sessizlik_cezasi"] = float(np.mean(klipdb <= medyan + 3)) if len(klipdb) else 0.0
+                ozellik["konusma"] = aktivite
+            # Müzik sezgisi: ses sürekli yüksek, konuşma düşük, durak az.
+            if aktivite > .75 and ozellik["konusma"] < .25 and (sinir_sonuc or {}).get("durak_orani", 0) < .12:
+                ozellik["muzik_cezasi"] = .8
+            if tepki_ofset is not None:
+                ozellik["butunluk"] += .35
+            if sinir_sonuc and sinir_sonuc.get("baslangic_nedeni") != "yedek":
+                ozellik["butunluk"] += .3
+            if sinir_sonuc and sinir_sonuc.get("bitis_nedeni") != "yedek":
+                ozellik["butunluk"] += .35
+            # Whisper metni konuşma yoğunluğunu iyileştirir; başarısızlığı puanlamayı durdurmaz.
+            if segmentler:
+                words = sum(len(str(s.get("metin", "")).split()) for s in segmentler)
+                span = max(1.0, float(kesit_bit or len(db)) - float(kesit_bas))
+                ozellik["konusma"] = max(ozellik["konusma"], min(1.0, words / span / 2.5))
+                hook = next((str(s.get("metin", "")).strip() for s in segmentler
+                             if float(s.get("bas", 9999)) < float(kesit_bas) + 3), "")
+            else:
+                hook = ""
         except Exception as e:
             log.warning("ses sinyali hesaplanamadı (%s): %s", yayinci, e)
-
-        sonuc = birlesik_puan.puan(chat=chat, ses=ses)
+        ay = ayarlar.oku()
+        sonuc = yp.degerlendir(ozellik, ay.get("yayin_puani_agirlik"), ay.get("yayin_a_esik", 75), ay.get("yayin_b_esik", 52))
         ham = sinyal.get("ham", {}) if chat and sinyal else {}
-        uyarilar = []
-        rutin = chat.get("rutin", 0) if chat else None
-        if rutin is not None and rutin >= 0.65:
-            uyarilar.append("rutin_chat")
-        if ham.get("mesaj", 0) >= 20 and ham.get("yazar", 0) <= 2:
-            uyarilar.append("az_katilimci")
-        return {"puan": sonuc["puan"], "bilesen": sonuc["bilesen"], "gerekce": sonuc["gerekce"],
-                "ham": {"mesaj": ham.get("mesaj", 0), "yazar": ham.get("yazar", 0),
-                        "ortak_tepki_yazari": ham.get("en_buyuk_grup_yazar", 0),
-                        "rutin_orani": round(rutin, 3) if rutin is not None else None},
-                "uyarilar": uyarilar}
+        sonuc.update({"puan": sonuc["yayin_puani"], "bilesen": sonuc["ozellik"],
+                      "kanca_metni": hook[:80],
+                      "ham": {"mesaj": ham.get("mesaj", 0), "yazar": ham.get("yazar", 0),
+                              "ortak_tepki_yazari": ham.get("en_buyuk_grup_yazar", 0),
+                              "rutin_orani": round(chat.get("rutin", 0), 3) if chat else None},
+                      "uyarilar": [k for k, v in (("rutin_chat", ozellik["rutin_cezasi"]),
+                                                  ("az_katilimci", ozellik["spam_cezasi"]),
+                                                  ("muzik_suphesi", ozellik["muzik_cezasi"]),
+                                                  ("hassas_icerik", ozellik["hassas_cezasi"])) if v >= .55]})
+        return sonuc
 
     def kes(self, j, kl, ts, ilk_pdt, p, kismi):
         """Önce geniş pencere (tek indirme), tepki + chat çözümlemesi bu yerel dosyadan, sonra kesit.mp4 aynı segmentlerden."""
@@ -856,7 +918,11 @@ class Motor:
         if notlar:
             ps["notlar"] = notlar
         try:
-            ps["degerlendirme"] = self.aday_puani_hesapla(gen_yol, j["yayinci"], an, p["genis_on_sn"])
+            ps["degerlendirme"] = self.aday_puani_hesapla(
+                gen_yol, j["yayinci"], an, p["genis_on_sn"], olay_ofset=genis_olay_sn,
+                kesit_bas=kes_bas - gbas, kesit_bit=kes_bit - gbas,
+                tepki_ofset=None if tep is None else tep - gbas, segmentler=segmentler,
+                sinir_sonuc=sinir_sonuc)
         except Exception as e:
             # Puanlama kesit üretimini durdurmaz; eski akış güvenli yedek olarak kalır.
             log.warning("aday puanlaması atlandı (%s): %s", j["yayinci"], e)

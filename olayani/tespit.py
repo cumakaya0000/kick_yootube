@@ -10,7 +10,6 @@ Dinleyicinin kapalı olduğu aralıklar (`bosluk_sn` boyunca hiç mesaj yok) nor
 import json
 import math
 import time
-import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import datetime, timezone
@@ -29,33 +28,18 @@ VARSAYILAN = {"pencere_sn": 10, "taban_dk": 10, "taban_min_dk": 3, "taban_max_ge
               "bosluk_sn": 60, "once_sn": 25, "sonra_sn": 10, "klip_sonra_sn": 180,
               "klip_pencere_sn": 120, "klip_esik": 2}
 
-# Kısa ve güçlü chat tepkileri ("oha", kahkaha, büyük harf, klavye ezmesi) olay
-# anını seçerken yardımcı sinyaldir. Tek başına olay üretmez; rutin mesajları da
-# bu puana dahil etmeyiz.
-_TEPKI_RE = re.compile(r"(?:\bo+h+a+\b|\bwtf\b|\bwth\b|\byok art[ıi]k\b|\bbu ne\b|\bhadi ya\b|"
-                      r"\bya+r+a+b+i+\b|\bvay+\b|😂|🤣|😱|😮|😳|💀|💥|😆|😁|😡|🤯|[!?]{2,})", re.I)
-_RUTIN_RE = re.compile(r"(?:^!\S+|hoş\s*geldi|hosgeldi|^selam|^merhaba|^mrb|^sa$|^as$|günaydın|"
-                       r"iyi akşamlar|abone\s*ol|teşekkür|tesekkur|gifted|subscribed|bağış|bagis|takip\s*et)", re.I)
-
-
 def _olay_penceresi(msj, bas, son, taban_hiz):
     """Bir olası 10 sn'lik pencerenin etkileşim puanı ve katılımcı sayısı."""
+    from .analiz import chat_sinyal
     secilen = [m for m in msj if bas <= m[0] <= son]
     if not secilen:
         return 0.0, 0, 0.0
-    icerikler = [m[2].strip() for m in secilen if m[2].strip() and not _RUTIN_RE.search(m[2].strip())]
+    mesajlar = [{"t": m[0], "nick": m[1], "icerik": m[2]} for m in secilen]
+    b = chat_sinyal.puanla(mesajlar, max(1, son - bas + 1), taban_hiz)["bilesen"]
     yazar = {m[1].casefold() for m in secilen if m[1]}
-    tepki = sum(bool(_TEPKI_RE.search(x)) for x in icerikler)
-    buyuk = sum(sum(c.isupper() for c in x if c.isalpha()) / max(1, sum(c.isalpha() for c in x)) >= .7
-                and sum(c.isalpha() for c in x) >= 5 for x in icerikler)
-    hiz = len(secilen) / max(1, son - bas + 1)
-    # Hız tek başına puanın çoğunu belirlemesin: katılımcı çeşitliliği ve gerçek
-    # tepki içeriği aynı yoğunluktaki kopya/spam pencerelerinden ayrıştırsın.
-    puan = min(1.0, hiz / max(taban_hiz * 4, 1.0)) * .45
-    puan += min(1.0, len(yazar) / 12) * .25
-    puan += min(1.0, tepki / max(2, len(secilen) * .2)) * .20
-    puan += min(1.0, buyuk / max(2, len(secilen) * .2)) * .10
-    return puan, len(yazar), tepki / max(1, len(secilen))
+    tepki = max(b[k] for k in ("gulme", "sok", "klavye", "buyuk", "emote"))
+    puan = .45 * b["hiz"] + .25 * min(1.0, len(yazar) / 12) + .20 * tepki + .10 * b["ortak_tepki"]
+    return puan, len(yazar), tepki
 
 
 def ayarlar():

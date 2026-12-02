@@ -60,6 +60,24 @@ kesit:
   hedef_sure_sn: 30
   mantikli_sinirlar: true
   whisper_sinirlar: true
+  yayin_a_esik: 75
+  yayin_b_esik: 52
+  kanca_yazisi: false
+  yayin_puani_agirlik:
+    chat_tepki: 18
+    katilimci: 8
+    ortak_tepki: 8
+    ses_tepki: 16
+    kanca: 10
+    butunluk: 12
+    konusma: 8
+    hareket: 3
+    rutin_cezasi: 9
+    spam_cezasi: 8
+    sessizlik_cezasi: 8
+    muzik_cezasi: 10
+    tekrar_cezasi: 6
+    hassas_cezasi: 15
 
 bildirim:
   kesit_hazir: true
