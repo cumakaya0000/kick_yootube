@@ -18,8 +18,23 @@ def test_sicrama_tek_aday(kok):
     assert len(a) == 1
     c = a[0]
     assert c["tur"] == "hiz" and T0 + 598 <= c["an"] <= T0 + 612
+    assert c["an"] < c["tepki_merkez"] <= c["an"] + 12
     assert 8 < c["guc"] < 11
     assert c["pencere_mesaj"] > 100 and c["en_cok"]
+
+
+def test_esik_anı_tepki_merkezinden_bagimsiz(kok):
+    normal = akis(T0, 600, 1)
+    burst = []
+    for s in range(20):
+        for k in range(10):
+            icerik = "ohaaa" if s >= 15 else "normal"
+            burst.append((T0 + 600 + s + k / 10, f"izleyici_{s}_{k}", icerik))
+    son = akis(T0 + 620, 100, 1)
+    chat_yaz(kok.root, YAYINCI, normal + burst + son)
+    c = tespit(kok)[0]
+    assert T0 + 600 <= c["an"] <= T0 + 603
+    assert c["tepki_merkez"] > c["an"]
 
 
 def test_tekrarlanabilir(kok):

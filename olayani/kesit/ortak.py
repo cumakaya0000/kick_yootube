@@ -129,8 +129,9 @@ def klasor_bilgisi(klasor):
         except ValueError:
             return None
     puan = meta.get("guc_puani")
+    merkez = iso_unix(meta.get("tepki_merkez_saati")) or an
     return {"klasor": str(k), "tarih": k.parent.name, "no": int(m.group(1)), "yayinci": m.group(2),
-            "an": an, "puan": float(puan if puan is not None else m.group(4))}
+            "an": an, "tepki_merkez": merkez, "puan": float(puan if puan is not None else m.group(4))}
 
 
 def olay_klasoru(tarih, no):

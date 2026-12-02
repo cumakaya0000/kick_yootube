@@ -224,9 +224,8 @@ def tespit_et(yayinci, a=None, son_sn=None):
             if sayi[s] >= esik_hiz:
                 an = s
                 break
-        # Eşiğin ilk aşıldığı saniye klip için erkenci olabilir. Sıçrama içindeki
-        # pencereleri, hıza ek olarak farklı katılımcı ve tepki içeriğiyle puanla;
-        # en canlı 10 sn'yi olayın merkezine al. Eski davranış yedek olarak kalır.
+        # En canlı pencerenin merkezi ayrı tutulur. Olay zamanı eşik aşımını
+        # göstermeye devam etsin; kurulum/indirme başlangıcı geriye kaymasın.
         lo = bisect_left(mesaj_zamanlari, t0 + g[0] - W + 1)
         hi = bisect_right(mesaj_zamanlari, t0 + g[-1])
         aday_mesaj = msj[lo:hi]
@@ -239,11 +238,13 @@ def tespit_et(yayinci, a=None, son_sn=None):
             if en_iyi is None or secim[:3] > en_iyi[:3]:
                 en_iyi = secim
         if en_iyi and en_iyi[0] > 0:
-            _, _, _, an, katilimci, tepki_orani = en_iyi
+            _, _, _, merkez_s, katilimci, tepki_orani = en_iyi
         else:
+            merkez_s = an
             katilimci, tepki_orani = 0, 0.0
         tepe = max(range(g[0], g[-1] + 1), key=lambda s: hiz[s])
-        adaylar.append({"tur": "hiz", "an": t0 + an, "bitis": t0 + g[-1], "tepe_an": t0 + tepe,
+        adaylar.append({"tur": "hiz", "an": t0 + an, "tepki_merkez": t0 + merkez_s,
+                        "bitis": t0 + g[-1], "tepe_an": t0 + tepe,
                         "normal": normal, "sapma": sapma, "tepe_hiz": hiz[tepe],
                         "guc": hiz[tepe] / normal, "z": (hiz[tepe] - ort) / sapma if sapma else None,
                         "etkilesim_puani": round(en_iyi[0], 3) if en_iyi else 0.0,
@@ -264,7 +265,7 @@ def tespit_et(yayinci, a=None, son_sn=None):
         tb = taban(s) if 0 <= s < n and kayitli[s] else None
         normal = max(tb[0], a["taban_alt_sinir"]) if tb else None
         h = hiz[s] if 0 <= s < n else 0
-        adaylar.append({"tur": "klip", "an": ilk, "bitis": tj, "tepe_an": ilk, "normal": normal,
+        adaylar.append({"tur": "klip", "an": ilk, "tepki_merkez": ilk, "bitis": tj, "tepe_an": ilk, "normal": normal,
                         "sapma": tb[1] if tb else None, "tepe_hiz": h, "etkilesim_puani": 0.0,
                         "katilimci_sayisi": 0, "tepki_orani": 0.0,
                         "guc": h / normal if normal else 0.0, "z": None})
@@ -272,7 +273,8 @@ def tespit_et(yayinci, a=None, son_sn=None):
     # Ayrıntılar: pencere mesajları, en çok yazılanlar, klip sayısı, VOD zamanı
     for c in adaylar:
         c["yayinci"] = yayinci
-        bas, son = c["an"] - a["once_sn"], c["an"] + a["sonra_sn"]
+        odak = c.get("tepki_merkez", c["an"])
+        bas, son = odak - a["once_sn"], odak + a["sonra_sn"]
         pencere = [m for m in msj if bas <= m[0] <= son]
         c["pencere_mesaj"] = len(pencere)
         c["katilimci_sayisi"] = len({m[1].casefold() for m in pencere if m[1]})

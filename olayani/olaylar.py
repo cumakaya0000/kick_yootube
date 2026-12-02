@@ -91,7 +91,7 @@ def etiket_yaz(c, etiket, sebep=""):
         "etiket": etiket,
         "sebep": sebep,
         # İleride filtreyi öğrenmek için olayın o anki özellikleri
-        "ozellikler": {k: c.get(k) for k in ("tur", "guc", "z", "normal", "tepe_hiz", "pencere_mesaj",
+        "ozellikler": {k: c.get(k) for k in ("tur", "guc", "z", "normal", "tepe_hiz", "tepki_merkez", "pencere_mesaj",
                                              "etkilesim_puani", "katilimci_sayisi", "tepki_orani",
                                              "klip_sayisi", "en_cok", "vod_sn")},
     }
@@ -105,6 +105,7 @@ def meta_yaz(klasor, gun, no, c, etiket):
     meta = {
         "sira_no": no, "olay_id": olay_id(c), "yayinci": c["yayinci"], "tur": c["tur"],
         "kick_saati": kick_saati(c["an"]).isoformat(timespec="seconds"),
+        "tepki_merkez_saati": kick_saati(c.get("tepki_merkez", c["an"])).isoformat(timespec="seconds"),
         "tepe_saati": kick_saati(c["tepe_an"]).isoformat(timespec="seconds"),
         "bitis_saati": kick_saati(c["bitis"]).isoformat(timespec="seconds"),
         "guc_puani": round(c["guc"], 2), "z_puani": round(c["z"], 2) if c.get("z") is not None else None,

@@ -154,7 +154,9 @@ class Motor:
             # indirme, geniş pencerenin +genis_son_sn kısmını kapsayan VOD segmentleri (~9 sn geride) hazır olunca başlar
             gecikme = max(ay["baslama_gecikmesi_sn"], ay["genis_son_sn"] + 9)
             sonraki = 0 if elle else bilgi["an"] + gecikme
-            j = {"id": f"{bilgi['tarih']}/{bilgi['no']}/{tur}", "tur": tur, **{k: bilgi[k] for k in ("klasor", "tarih", "no", "yayinci", "an", "puan")},
+            j = {"id": f"{bilgi['tarih']}/{bilgi['no']}/{tur}", "tur": tur,
+                 **{k: bilgi[k] for k in ("klasor", "tarih", "no", "yayinci", "an", "puan")},
+                 "tepki_merkez": bilgi.get("tepki_merkez", bilgi["an"]),
                  "elle": bool(elle), "yeniden": bool(yeniden), "pencere": pencere or {}, "genis": bool(genis), "kesit": bool(kesit),
                  "eklendi": _simdi(), "deneme": 0, "sonraki": max(sonraki, 0), "aktif": False, "vod_bekle_basi": 0}
             self.isler.append(j)
