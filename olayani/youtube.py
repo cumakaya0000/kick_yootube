@@ -70,11 +70,11 @@ def varsayilan_metadata(olay):
     ilk = en_cok[0] if en_cok else None
     tepki = str((ilk.get("metin") or ilk.get("mesaj") or "") if isinstance(ilk, dict) else getattr(ilk, "metin", getattr(ilk, "mesaj", "")))[:32].strip()
     ozet = kanca or tepki or "Chat'in verdiği tepki"
-    title = (f"{slug}: {ozet}")[:60].rstrip(" :–-·") + " #shorts"
+    title = (f"{slug}: {ozet}")[:52].rstrip(" :–-·") + " #shorts"
     candidates = [title]
     if tepki:
-        candidates.append(f"{slug}: {tepki} tepkisi #shorts"[:70])
-    candidates.append(f"{slug} yayınında beklenmedik an #shorts"[:70])
+        candidates.append((f"{slug}: {tepki} tepkisi")[:52].rstrip(" :–-·") + " #shorts")
+    candidates.append((f"{slug} yayınında beklenmedik an")[:52].rstrip(" :–-·") + " #shorts")
     description = (f"{slug} kanalından kısa bir an. Kaynak: https://kick.com/{slug}\n"
                    f"Klip, {slug} yayınından alınmıştır. Yayıncıya aittir.\n\nTarih: {tarih} {saat}\n#shorts")
     return {"title": title, "title_candidates": list(dict.fromkeys(candidates))[:3],

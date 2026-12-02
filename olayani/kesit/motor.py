@@ -30,7 +30,7 @@ KLIP_ARALIK_SN = 300
 KLIP_PENCERE_SN = 900
 MIN_BOS_BAYT = 2 * 1024 ** 3
 PENCERE_ANAHTAR = ("on_pay_sn", "son_pay_sn", "min_sure_sn", "max_sure_sn", "genis_on_sn", "genis_son_sn")
-KESIT_AYAR_ANAHTAR = ("hedef_sure_sn", "mantikli_sinirlar", "whisper_sinirlar")
+KESIT_AYAR_ANAHTAR = ("hedef_sure_sn", "mantikli_sinirlar", "whisper_sinirlar", "kanca_yazisi")
 TEPKI_MIN_ARTIS_DB = 3.0      # tepki penceresi çevresine göre en az bu kadar yüksek değilse "tepki yok" sayılır
 YEDEK_SONRA_SN = 10           # chat de tepki de bulunamazsa bitiş = sıçrama + bu kadar sn
 TEPKI_ARAMA_SONRA_SN = 20     # tepki, sıçramadan en çok bu kadar sn sonrasına kadar aranır
@@ -161,7 +161,7 @@ class Motor:
                  **{k: bilgi[k] for k in ("klasor", "tarih", "no", "yayinci", "an", "puan")},
                  "tepki_merkez": bilgi.get("tepki_merkez", bilgi["an"]),
                  "en_cok": bilgi.get("en_cok", []),
-                 "yayin_puani": bilgi.get("etkilesim_puani", bilgi["puan"]),
+                 "yayin_puani": (bilgi.get("etkilesim_puani") if bilgi.get("etkilesim_puani") is not None else bilgi["puan"]),
                  "elle": bool(elle), "yeniden": bool(yeniden), "pencere": pencere or {}, "genis": bool(genis), "kesit": bool(kesit),
                  "eklendi": _simdi(), "deneme": 0, "sonraki": max(sonraki, 0), "aktif": False, "vod_bekle_basi": 0}
             self.isler.append(j)
@@ -740,6 +740,32 @@ class Motor:
         gecici.unlink(missing_ok=True)
         return False
 
+    @staticmethod
+    def kanca_yazisi_uygula(yol, metin):
+        """İsteğe bağlı ilk 2 saniye kanca metni; ffmpeg/filter yoksa kaynak korunur."""
+        yol = Path(yol); metin = str(metin or "").strip()[:100]
+        if not metin or not yol.is_file():
+            return False
+        tmp = yol.with_name(yol.stem + ".kanca.mp4")
+        txt = yol.with_name(yol.stem + ".kanca.txt")
+        try:
+            txt.write_text(metin, encoding="utf-8")
+            textfile = txt.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
+            vf = (f"drawtext=textfile='{textfile}':fontcolor=white:fontsize=42:box=1:boxcolor=black@0.58:"
+                  "boxborderw=18:x=(w-text_w)/2:y=h*0.12:enable='lt(t,2)'")
+            cmd = oncelik.onek() + ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(yol), "-vf", vf,
+                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", str(tmp)]
+            r = subprocess.run(cmd, capture_output=True, timeout=180)
+            if r.returncode == 0 and tmp.is_file() and tmp.stat().st_size:
+                os.replace(tmp, yol)
+                return True
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("kanca yazısı uygulanamadı: %s", e)
+        finally:
+            txt.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
+        return False
+
     def aday_puani_hesapla(self, yol, yayinci, an, genis_on_sn, *, olay_ofset=None, kesit_bas=0,
                            kesit_bit=None, tepki_ofset=None, segmentler=None, sinir_sonuc=None):
         """Geniş dosyanın olay öncesi sakin ses tabanını kullanıp yayın potansiyelini ölçer.
@@ -760,7 +786,7 @@ class Motor:
         ozellik = {"chat_tepki": 0, "katilimci": 0, "ortak_tepki": 0, "ses_tepki": 0,
                    "kanca": 0, "butunluk": 0, "konusma": 0, "hareket": 0,
                    "rutin_cezasi": 0, "spam_cezasi": 0, "sessizlik_cezasi": 0,
-                   "muzik_cezasi": 0, "tekrar_cezasi": 0, "hassas_cezasi": 0}
+                   "muzik_cezasi": 0, "tekrar_cezasi": 0, "hassas_cezasi": 0, "kirpma_cezasi": 0}
         if chat:
             cb = chat
             ozellik["chat_tepki"] = max(cb.get(k, 0) for k in ("gulme", "sok", "klavye", "buyuk", "emote"))
@@ -776,6 +802,24 @@ class Motor:
                 ozellik["hassas_cezasi"] = float(any(hassas.isaretler(m.get("icerik", "")) for m in ms))
             except Exception:
                 pass
+        # Aynı yayıncıdan yakın aralıkta işaretlenen birden çok olay çoğu kez
+        # aynı devam eden tepkidir; hafifçe düşür, olayı silme.
+        try:
+            from datetime import datetime
+            gun = time.strftime("%Y-%m-%d", time.localtime(an))
+            klasor = Path(yol).parent
+            for mp in (KOK / "output" / gun).glob("*/meta.json"):
+                if mp.parent == klasor:
+                    continue
+                kayit = o.json_oku(mp, {}) or {}
+                if kayit.get("yayinci") != yayinci or not kayit.get("kick_saati"):
+                    continue
+                onceki = datetime.fromisoformat(kayit["kick_saati"]).timestamp()
+                if 0 < abs(float(an) - onceki) <= 600:
+                    ozellik["tekrar_cezasi"] = .7
+                    break
+        except (OSError, ValueError, TypeError):
+            pass
 
         ses = None
         aktivite = 0.0
@@ -786,6 +830,7 @@ class Motor:
             import numpy as np
             db = np.asarray(oz.get("rms_db", []), dtype=float)
             aki = np.asarray(oz.get("aki", []), dtype=float)
+            hf = np.asarray(oz.get("hf", []), dtype=float)
             taban_i = np.arange(len(db)) < max(0, int(olay_ofset))
             taban = db[taban_i & (np.arange(len(db)) >= max(0, int(olay_ofset) - 25))]
             if len(taban) < 3:
@@ -794,15 +839,40 @@ class Motor:
             delta = db - medyan
             aktivite = float(np.mean(delta[max(0, int(kesit_bas)):int(kesit_bit or len(db))] > 6)) if len(db) else 0.0
             reaction = delta[max(0, int(olay_ofset)):min(len(db), int(olay_ofset) + 20)]
-            ses_p = max(0.0, min(1.0, (float(np.max(reaction)) if len(reaction) else 0.0) / 15.0))
+            hf_base_vals = hf[taban_i & (np.arange(len(hf)) >= max(0, int(olay_ofset) - 25))] if len(hf) == len(db) else []
+            hf_base = float(np.median(hf_base_vals)) if len(hf_base_vals) else .2
+            hf_reaction = hf[max(0, int(olay_ofset)):min(len(hf), int(olay_ofset) + 20)] if len(hf) else []
+            bagirma = max(0.0, min(1.0, ((float(np.max(hf_reaction)) / max(hf_base, .03)) - 1) / 1.5)) if len(hf_reaction) else 0.0
+            ses_p = max(0.0, min(1.0, .75 * ((float(np.max(reaction)) if len(reaction) else 0.0) / 15.0) + .25 * bagirma))
             ozellik["ses_tepki"] = ses_p
             bas = max(0, int(kesit_bas)); bit = min(len(db), bas + 3)
             hook_delta = float(np.mean(db[bas:bit]) - medyan) if bit > bas else 0.0
             ozellik["kanca"] = max(0.0, min(1.0, hook_delta / 12.0))
+            try:
+                ffmpeg = shutil.which("ffmpeg")
+                if ffmpeg:
+                    mv = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-ss", str(max(0, kesit_bas)), "-t", "3",
+                                         "-i", str(yol), "-vf", "fps=2,scale=96:54,format=gray", "-f", "rawvideo", "-"],
+                                        capture_output=True, timeout=20)
+                    kare = np.frombuffer(mv.stdout, dtype=np.uint8)
+                    boy = 96 * 54
+                    if mv.returncode == 0 and len(kare) >= boy * 2:
+                        kare = kare[:len(kare) // boy * boy].reshape(-1, boy).astype(float)
+                        degisim = np.mean(np.abs(np.diff(kare, axis=0)))
+                        ozellik["hareket"] = max(0.0, min(1.0, float(degisim) / 32.0))
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
             if len(db):
                 klipdb = db[max(0, int(kesit_bas)):int(kesit_bit or len(db))]
                 ozellik["sessizlik_cezasi"] = float(np.mean(klipdb <= medyan + 3)) if len(klipdb) else 0.0
                 ozellik["konusma"] = 0.0
+            try:
+                vol = subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-nostdin", "-v", "info", "-i", str(yol),
+                                      "-af", "volumedetect", "-f", "null", "-"], capture_output=True, timeout=40)
+                m = re.search(rb"max_volume:\s*(-?[0-9.]+) dB", vol.stderr)
+                ozellik["kirpma_cezasi"] = float(m and float(m.group(1)) >= -0.1)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
             # Müzik sezgisi: ses sürekli yüksek, konuşma düşük, durak az, chat tepkisi zayıf.
             if aktivite > .75 and ozellik["chat_tepki"] < .35 and (sinir_sonuc or {}).get("durak_orani", 0) < .12:
                 ozellik["muzik_cezasi"] = .8
@@ -818,7 +888,9 @@ class Motor:
                 span = max(1.0, float(kesit_bit or len(db)) - float(kesit_bas))
                 ozellik["konusma"] = min(1.0, words / span / 2.5)
                 hook = next((str(s.get("metin", "")).strip() for s in segmentler
-                             if float(s.get("bas", 9999)) < float(kesit_bas) + 3), "")
+                             if float(kesit_bas) <= float(s.get("bas", 9999)) < float(kesit_bas) + 3), "")
+                if hook:
+                    ozellik["kanca"] = max(ozellik["kanca"], .65)
             else:
                 hook = ""
         except Exception as e:
@@ -828,6 +900,12 @@ class Motor:
         ham = sinyal.get("ham", {}) if chat and sinyal else {}
         sonuc.update({"puan": sonuc["yayin_puani"], "bilesen": sonuc["ozellik"],
                       "kanca_metni": hook[:80],
+                      "kontrol_listesi": {"konusma_veya_tepki": bool(ozellik["konusma"] >= .2 or ozellik["chat_tepki"] >= .2 or ozellik["ses_tepki"] >= .3),
+                                           "rutin_chat": ozellik["rutin_cezasi"] >= .55,
+                                           "muzik_suphesi": ozellik["muzik_cezasi"] >= .55,
+                                           "olu_hava": ozellik["sessizlik_cezasi"] >= .4,
+                                           "ses_kirpiliyor": ozellik["kirpma_cezasi"] > 0,
+                                           "hassas_icerik": ozellik["hassas_cezasi"] > 0},
                       "ham": {"mesaj": ham.get("mesaj", 0), "yazar": ham.get("yazar", 0),
                               "ortak_tepki_yazari": ham.get("en_buyuk_grup_yazar", 0),
                               "rutin_orani": round(chat.get("rutin", 0), 3) if chat else None},
@@ -901,6 +979,20 @@ class Motor:
         # Kesitler 60 sn'den uzun olmaz; Whisper varsa sınırı cümle sonuna, yoksa
         # en yakın güvenli durak noktasına taşırız.
         hard_max = min(60.0, float(p["max_sure_sn"]))
+        hedef = min(hard_max, max(float(p["min_sure_sn"]), float(p.get("hedef_sure_sn", 30))))
+        if kes_bit - kes_bas > hedef:
+            sinir = kes_bas + hedef
+            tepki_bitis = max(genis_olay_sn, (tep - gbas) if tep is not None else genis_olay_sn)
+            durak_bitisleri = [gbas + b + .3 for b, _ in sinir_sonuc.get("duraklar", [])
+                               if gbas + b >= gbas + tepki_bitis and gbas + b + .3 <= sinir]
+            cumle_bitleri = [float(s["bit"]) + gbas for s in (segmentler or [])
+                             if tepki_bitis <= float(s.get("bit", 0)) <= sinir - gbas]
+            aday_bitler = durak_bitisleri or cumle_bitleri
+            if aday_bitler:
+                aday_bit = max(aday_bitler)
+                if aday_bit - kes_bas >= p["min_sure_sn"]:
+                    kes_bit = aday_bit
+                    sinir_sonuc["bitis_nedeni"] = "duraklama_sonu" if durak_bitisleri else "cumle_sonu"
         if kes_bit - kes_bas > hard_max:
             limit = kes_bas + hard_max
             guvenli = [b for b, e in sinir_sonuc.get("duraklar", []) if b >= genis_olay_sn and gbas + b <= limit]
@@ -982,6 +1074,10 @@ class Motor:
         kl = Path(j["klasor"])
         hatalar = []
         self.durum_yaz(j, asama="taslak")
+        ay = ayarlar.oku()
+        deger = (((self.durumlar.get(j["klasor"], {}).get("pencere_sonuc") or {}).get("degerlendirme") or {}))
+        if ay.get("kanca_yazisi") and deger.get("kanca_metni"):
+            self.kanca_yazisi_uygula(kl / "kesit.mp4", deger["kanca_metni"])
         for deneme in range(2):       # ffmpeg -9 (bellek yetersiz, SIGKILL) gibi geçici ölümlere karşı bir kez daha dene
             hatalar = []
             try:

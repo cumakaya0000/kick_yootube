@@ -74,7 +74,7 @@ def dogrula(a):
     say("hedef_sure_sn", 15, 40, "Hedef kesit süresi (sn)")
     say("yayin_a_esik", 0, 100, "Yayın A sınıfı eşiği")
     say("yayin_b_esik", 0, 100, "Yayın B sınıfı eşiği")
-    if a.get("yayin_a_esik", 75) < a.get("yayin_b_esik", 52):
+    if "yayin_a_esik" not in h and "yayin_b_esik" not in h and a.get("yayin_a_esik", 75) < a.get("yayin_b_esik", 52):
         h["yayin_a_esik"] = "A sınıfı eşiği, B sınıfı eşiğinden düşük olamaz."
     if "kalite" in a and a["kalite"] not in ("en_yuksek", "1080", "720", "480"):
         h["kalite"] = "Kalite en yüksek, 1080, 720 ya da 480 olmalı."

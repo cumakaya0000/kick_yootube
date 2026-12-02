@@ -93,7 +93,8 @@ def etiket_yaz(c, etiket, sebep=""):
         # İleride filtreyi öğrenmek için olayın o anki özellikleri
         "ozellikler": {k: c.get(k) for k in ("tur", "guc", "z", "normal", "tepe_hiz", "tepki_merkez", "pencere_mesaj",
                                              "etkilesim_puani", "katilimci_sayisi", "tepki_orani",
-                                             "klip_sayisi", "en_cok", "vod_sn")},
+                                             "klip_sayisi", "en_cok", "vod_sn", "yayin_puani", "yayin_sinif",
+                                             "yayin_ozellikleri", "kesit_suresi", "baslangic_nedeni", "bitis_nedeni")},
     }
     ETIKETLER.parent.mkdir(parents=True, exist_ok=True)
     with open(ETIKETLER, "a", encoding="utf-8") as f:

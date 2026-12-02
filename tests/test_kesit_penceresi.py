@@ -263,6 +263,8 @@ def test_ayar_capraz_kurallar(ks):
     assert "hedef_sure_sn" in d({"hedef_sure_sn": 14})
     assert d({"hedef_sure_sn": 30, "mantikli_sinirlar": True, "whisper_sinirlar": False}) == {}
     assert "whisper_sinirlar" in d({"whisper_sinirlar": "evet"})
+    assert "yayin_a_esik" in d({"yayin_a_esik": 40, "yayin_b_esik": 60})
+    assert "yayin_puani_agirlik" in d({"yayin_puani_agirlik": {"uydurma": -1}})
 
 
 def test_eski_ayar_adlari_cevrilir(ks):

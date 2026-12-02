@@ -10,7 +10,7 @@ def test_baslik_adaylari_kisa_ve_kredi_icerir(tmp_path):
     olay = SimpleNamespace(tarih="2026-12-03", saat="14:20", yayinci="yayinci", puan=4,
                            klasor_yolu=str(tmp_path), kesit_durumu={"pencere_sonuc": {"degerlendirme": {"kanca_metni": "Beklenmedik kurtarış"}}})
     m = youtube.varsayilan_metadata(olay)
-    assert "yayinci" in m["title"] and len(m["title"]) <= 70
+    assert "yayinci" in m["title"] and len(m["title"]) <= 60
     assert 1 <= len(m["title_candidates"]) <= 3
     assert "https://kick.com/yayinci" in m["description"]
 

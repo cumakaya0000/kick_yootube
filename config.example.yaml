@@ -78,6 +78,7 @@ kesit:
     muzik_cezasi: 10
     tekrar_cezasi: 6
     hassas_cezasi: 15
+    kirpma_cezasi: 8
 
 bildirim:
   kesit_hazir: true
