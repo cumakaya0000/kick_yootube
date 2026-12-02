@@ -8,7 +8,8 @@ from ..kick_api import KOK
 CONFIG = KOK / "config.yaml"
 VARSAYILAN = {"acik": True, "yayincilar": {}, "on_pay_sn": 25, "son_pay_sn": 5, "min_sure_sn": 20, "max_sure_sn": 45,
               "genis_on_sn": 60, "genis_son_sn": 30, "isaret_esigi": 20, "kalite": "en_yuksek", "saatlik_sinir": 20,
-              "hiz_siniri_kbps": 0, "izleyici_klipleri": True, "baslama_gecikmesi_sn": 10, "gunluk_sinir_mb": 3000}
+              "hiz_siniri_kbps": 0, "izleyici_klipleri": True, "baslama_gecikmesi_sn": 10, "gunluk_sinir_mb": 3000,
+              "hedef_sure_sn": 30, "mantikli_sinirlar": True, "whisper_sinirlar": True}
 # Eski (2026-11-23) ad -> yeni ad. Eski config.yaml okunabilir kalır; kesit_sonra_sn / genis_sonra_sn'nin anlamı değiştiği
 # için yalnız genis_sonra_sn taşınır (kesit_sonra_sn sabit bitişti, artık yok → yok sayılır).
 ESKI_AD = {"kesit_once_sn": "on_pay_sn", "genis_once_sn": "genis_on_sn", "genis_sonra_sn": "genis_son_sn"}
@@ -67,9 +68,10 @@ def dogrula(a):
     say("hiz_siniri_kbps", 0, 100000, "Hız sınırı (KB/s)")
     say("baslama_gecikmesi_sn", 0, 120, "Başlama gecikmesi (sn)")
     say("gunluk_sinir_mb", 100, 1000000, "Günlük indirme sınırı (MB)")
+    say("hedef_sure_sn", 15, 40, "Hedef kesit süresi (sn)")
     if "kalite" in a and a["kalite"] not in ("en_yuksek", "1080", "720", "480"):
         h["kalite"] = "Kalite en yüksek, 1080, 720 ya da 480 olmalı."
-    for alan in ("acik", "izleyici_klipleri"):
+    for alan in ("acik", "izleyici_klipleri", "mantikli_sinirlar", "whisper_sinirlar"):
         if alan in a and not isinstance(a[alan], bool):
             h[alan] = "Açık ya da kapalı olmalı."
     if "yayincilar" in a:

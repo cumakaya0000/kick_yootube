@@ -57,6 +57,9 @@ kesit:
   izleyici_klipleri: true
   baslama_gecikmesi_sn: 10
   gunluk_sinir_mb: 3000
+  hedef_sure_sn: 30
+  mantikli_sinirlar: true
+  whisper_sinirlar: true
 
 bildirim:
   kesit_hazir: true

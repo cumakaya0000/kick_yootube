@@ -260,6 +260,9 @@ def test_ayar_capraz_kurallar(ks):
     assert d({"on_pay_sn": 40, "max_sure_sn": 50}) == {}                # 40+5=45 ≤ 50, genis_on 60 ≥ 40
     assert d({"on_pay_sn": 40}) == {}                                  # 40+5=45 ≤ 45 sınırda geçerli
     assert "max_sure_sn" in d({"on_pay_sn": 41})
+    assert "hedef_sure_sn" in d({"hedef_sure_sn": 14})
+    assert d({"hedef_sure_sn": 30, "mantikli_sinirlar": True, "whisper_sinirlar": False}) == {}
+    assert "whisper_sinirlar" in d({"whisper_sinirlar": "evet"})
 
 
 def test_eski_ayar_adlari_cevrilir(ks):

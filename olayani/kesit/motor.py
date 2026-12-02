@@ -30,6 +30,7 @@ KLIP_ARALIK_SN = 300
 KLIP_PENCERE_SN = 900
 MIN_BOS_BAYT = 2 * 1024 ** 3
 PENCERE_ANAHTAR = ("on_pay_sn", "son_pay_sn", "min_sure_sn", "max_sure_sn", "genis_on_sn", "genis_son_sn")
+KESIT_AYAR_ANAHTAR = ("hedef_sure_sn", "mantikli_sinirlar", "whisper_sinirlar")
 TEPKI_MIN_ARTIS_DB = 3.0      # tepki penceresi çevresine göre en az bu kadar yüksek değilse "tepki yok" sayılır
 YEDEK_SONRA_SN = 10           # chat de tepki de bulunamazsa bitiş = sıçrama + bu kadar sn
 TEPKI_ARAMA_SONRA_SN = 20     # tepki, sıçramadan en çok bu kadar sn sonrasına kadar aranır
@@ -64,6 +65,8 @@ class Motor:
         self.akis_konum = None
         self.son_tarama = 0.0
         self.son_yazilan = {}
+        self._whisper_model = None
+        self._whisper_bulundu = None
         self._yukle()
 
     # ------------------------------------------------------------------ kalıcılık
@@ -504,6 +507,7 @@ class Motor:
     # ------------------------------------------------------------------ kesit işi
     def pencere(self, j, ay):
         p = {a: ay[a] for a in PENCERE_ANAHTAR}
+        p.update({a: ay.get(a, ayarlar.VARSAYILAN[a]) for a in KESIT_AYAR_ANAHTAR})
         p.update({a: v for a, v in (j.get("pencere") or {}).items() if a in p and _sayi_ok(v)})
         p["min_sure_sn"] = min(p["min_sure_sn"], p["max_sure_sn"])
         p["max_sure_sn"] = max(p["max_sure_sn"], p["on_pay_sn"] + p["son_pay_sn"])
@@ -673,14 +677,16 @@ class Motor:
             bitis, neden = p["max_sure_sn"] - on, ("chat_donmedi" if neden == "chat_donmedi" else "max_sure")
         return round(bitis, 2), neden
 
-    def tepki_bul(self, yol, baslangic_epoch, an, p):
+    def tepki_bul(self, yol, baslangic_epoch, an, p, enerji=None):
         """Geniş dosyanın sesinden tepki anı (epoch) ya da (None, neden). medya.tepki'nin enerji/tepe mantığı, arama
         penceresi [an - on_pay, an + TEPKI_ARAMA_SONRA_SN]."""
         from ..medya import tepki as tp
-        try:
-            db = tp.enerji_serisi(yol, 0.1)
-        except Exception as e:
-            return None, f"ses_yok: {str(e)[:60]}"
+        db = enerji
+        if db is None:
+            try:
+                db = tp.enerji_serisi(yol, 0.1)
+            except Exception as e:
+                return None, f"ses_yok: {str(e)[:60]}"
         lo = max(0.0, an - p["on_pay_sn"] - baslangic_epoch)
         hi = max(lo, an + TEPKI_ARAMA_SONRA_SN - baslangic_epoch)
         dilim = db[int(lo / 0.1):int(hi / 0.1)]
@@ -690,6 +696,46 @@ class Motor:
         if r.get("artis_db") is None or r["artis_db"] < TEPKI_MIN_ARTIS_DB:
             return None, "tepki_belirgin_degil"
         return baslangic_epoch + int(lo / 0.1) * 0.1 + r["tepe_sn"], ""
+
+    def transkript_al(self, yol, etkin=True):
+        """Kurulu Whisper varsa segmentleri alır; model/cihaz hatası kesit akışını durdurmaz."""
+        if not etkin:
+            return None
+        try:
+            from ..analiz import modeller, transkript
+            if self._whisper_bulundu is None:
+                self._whisper_bulundu = bool(modeller.yol("whisper"))
+            if not self._whisper_bulundu:
+                return None
+            if self._whisper_model is None:
+                try:
+                    self._whisper_model = transkript.yukle()
+                except Exception:
+                    self._whisper_model = transkript.yukle(cihaz="cpu")
+            return transkript.cozumle(self._whisper_model, yol, 0.0)
+        except Exception as e:
+            log.warning("Whisper sınırları kullanılamadı: %s", e)
+            return None
+
+    @staticmethod
+    def ses_fade_uygula(yol, sure_sn):
+        """Kesitin son 0,3 saniyesine kısa audio fade uygular; hata kesiti düşürmez."""
+        if sure_sn <= 0.3:
+            return False
+        gecici = Path(yol).with_name(Path(yol).stem + ".fade.mp4")
+        bas = max(0.0, float(sure_sn) - 0.3)
+        try:
+            komut = oncelik.onek() + ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(yol), "-map", "0:v:0",
+                    "-map", "0:a:0?", "-c:v", "copy", "-af", f"afade=t=out:st={bas:.3f}:d=0.300", "-c:a", "aac",
+                    "-b:a", "192k", "-movflags", "+faststart", str(gecici)]
+            r = subprocess.run(komut, capture_output=True, timeout=180)
+            if r.returncode == 0 and gecici.is_file() and gecici.stat().st_size:
+                os.replace(gecici, yol)
+                return True
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("ses fade uygulanamadı: %s", e)
+        gecici.unlink(missing_ok=True)
+        return False
 
     def aday_puani_hesapla(self, yol, yayinci, an, genis_on_sn):
         """Geniş kesitte chat ve ses sinyallerini birleştirir; bileşen yoksa onu atlar."""
@@ -746,8 +792,14 @@ class Motor:
         gbas = rg.get("gercek_bas") or (an - p["genis_on_sn"])
         # --- bitişi belirle
         notlar = []
+        enerji = None
         try:
-            tep, neden = self.tepki_bul(gen_yol, gbas, an, p)
+            from ..medya import tepki as tp
+            enerji = tp.enerji_serisi(gen_yol, 0.1)
+        except Exception as e:
+            notlar.append("ses_enerjisi:" + str(e)[:60])
+        try:
+            tep, neden = self.tepki_bul(gen_yol, gbas, an, p, enerji=enerji)
         except Exception as e:
             tep, neden = None, f"tepki_hata: {str(e)[:60]}"
         if tep is None:
@@ -765,8 +817,38 @@ class Motor:
             chat_durum = "donmedi"
             notlar.append("chat:pencere_disi")
         bitis, bitis_nedeni = self.bitis_karari(p, None if cn_an is None else cn_an - an, None if tep is None else tep - an, chat_durum)
-        ps = {"kesit_baslangic_sn": -p["on_pay_sn"], "kesit_bitis_sn": bitis, "kesit_baslangic_epoch": an - p["on_pay_sn"],
-              "kesit_bitis_epoch": an + bitis, "bitis_nedeni": bitis_nedeni}
+        from . import sinir as sn
+        segmentler = self.transkript_al(gen_yol, p.get("whisper_sinirlar", True))
+        genis_olay_sn = an - gbas
+        kes_bas, kes_bit = an - p["on_pay_sn"], an + bitis
+        sinir_sonuc = {"bas_sn": max(0.0, genis_olay_sn - p["on_pay_sn"]),
+                       "bit_sn": max(0.1, genis_olay_sn + bitis),
+                       "baslangic_nedeni": "yedek", "bitis_nedeni": bitis_nedeni, "duraklar": [], "durak_orani": 0.0}
+        if p.get("mantikli_sinirlar", True) and enerji is not None:
+            sinir_sonuc = sn.sinirlari_sec(enerji, genis_olay_sn, genis_olay_sn + bitis, p["on_pay_sn"],
+                                           None if tep is None else tep - gbas, segmentler=segmentler)
+            yeni_bas, yeni_bit = gbas + sinir_sonuc["bas_sn"], gbas + sinir_sonuc["bit_sn"]
+            sure = yeni_bit - yeni_bas
+            if sure >= p["min_sure_sn"]:
+                kes_bas, kes_bit = yeni_bas, yeni_bit
+            else:
+                sinir_sonuc["baslangic_nedeni"] = "yedek_min_sure"
+                sinir_sonuc["bitis_nedeni"] = "yedek_min_sure"
+        # Kesitler 60 sn'den uzun olmaz; Whisper varsa sınırı cümle sonuna, yoksa
+        # en yakın güvenli durak noktasına taşırız.
+        hard_max = min(60.0, float(p["max_sure_sn"]))
+        if kes_bit - kes_bas > hard_max:
+            limit = kes_bas + hard_max
+            guvenli = [b for b, e in sinir_sonuc.get("duraklar", []) if b >= genis_olay_sn and gbas + b <= limit]
+            cumle = [float(s["bit"]) for s in (segmentler or []) if genis_olay_sn <= float(s.get("bit", 0)) <= limit - gbas]
+            kes_bit = gbas + (max(guvenli) + 0.3 if guvenli else max(cumle) if cumle else limit - gbas)
+            sinir_sonuc["bitis_nedeni"] = "cumle_sonu" if cumle else "duraklama_sonu" if guvenli else "max_sure"
+        kes_bas_sn, kes_bit_sn = kes_bas - an, kes_bit - an
+        ps = {"kesit_baslangic_sn": round(kes_bas_sn, 2), "kesit_bitis_sn": round(kes_bit_sn, 2),
+              "kesit_baslangic_epoch": kes_bas, "kesit_bitis_epoch": kes_bit,
+              "baslangic_nedeni": sinir_sonuc["baslangic_nedeni"], "bitis_nedeni": sinir_sonuc["bitis_nedeni"],
+              "hedef_sure_sn": p.get("hedef_sure_sn", 30), "gercek_sure_sn": round(kes_bit - kes_bas, 2),
+              "fade_sure_sn": 0.3, "durak_orani": sinir_sonuc.get("durak_orani", 0.0)}
         if cn_an is not None:
             ps.update(chat_normal_an_sn=round(cn_an - an, 2), chat_normal_an_epoch=cn_an)
         if tep is not None:
@@ -783,16 +865,18 @@ class Motor:
         gercek = {"kesit_genis.mp4": gbas}
         if j["kesit"]:
             ky = kl / "kesit.yeni.mp4"
-            rk = kesim.segmentlerden_kes(ts, ilk_pdt, [(ky, an - p["on_pay_sn"], an + bitis)], hassas=False)[0]
+            rk = kesim.segmentlerden_kes(ts, ilk_pdt, [(ky, kes_bas, kes_bit)], hassas=False)[0]
             if rk.get("hata") or not ky.is_file():
                 log.warning("kesim hatası kesit.mp4: %s", rk.get("hata"))
                 return None
             v = kesim.dogrula(ky, rk.get("sure") or (p["on_pay_sn"] + bitis), tolerans_sn=1e6)
-            if not v.get("ok") or (not kismi and (v.get("sure") or 0) < 0.7 * (p["on_pay_sn"] + bitis)):
+            if not v.get("ok") or (not kismi and (v.get("sure") or 0) < 0.7 * (kes_bit - kes_bas)):
                 log.warning("doğrulama hatası kesit.mp4: %s", v.get("hata") or v.get("sure"))
                 return None
+            if v.get("ses") and not self.ses_fade_uygula(ky, float(v.get("sure") or 0)):
+                log.warning("kesit sesine fade uygulanamadı: %s", ky)
             dosyalar["kesit.mp4"] = {k: v.get(k) for k in ("sure", "genislik", "yukseklik", "fps", "video", "ses", "boyut")}
-            gercek["kesit.mp4"] = rk.get("gercek_bas") or (an - p["on_pay_sn"])
+            gercek["kesit.mp4"] = rk.get("gercek_bas") or kes_bas
             hedef.append((ky, 0, 0))
         for yol, _, _ in hedef:
             ad = "kesit.mp4" if Path(yol).name.startswith("kesit.") else "kesit_genis.mp4"
@@ -807,7 +891,7 @@ class Motor:
                 continue
             os.replace(yol, son)
         gk = gercek.get("kesit.mp4")
-        ofset = round((gk - (an - p["on_pay_sn"])), 2) if gk else 0.0
+        ofset = round((gk - kes_bas), 2) if gk else 0.0
         return {"dosyalar": dosyalar, "ofset": ofset, "gercek_kesit": gk or 0, "gercek_genis": gercek.get("kesit_genis.mp4", 0),
                 "pencere_sonuc": ps}
 
