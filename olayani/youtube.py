@@ -63,8 +63,22 @@ def varsayilan_metadata(olay):
     tarih = str(olay.tarih)
     saat = str(getattr(olay, "saat", ""))[:5]
     slug = str(getattr(olay, "yayinci", "Yayın"))
-    return {"title": f"{slug} · {tarih} {saat} #shorts"[:100],
-            "description": f"{slug} yayınından yakalanan an.\n\nTarih: {tarih} {saat}\nGüç: {getattr(olay, 'puan', 0):.1f}x\n\n#shorts",
+    durum = getattr(olay, "kesit_durumu", None) or {}
+    deger = ((durum.get("pencere_sonuc") or {}).get("degerlendirme") or {})
+    kanca = str(deger.get("kanca_metni") or "").strip()
+    en_cok = getattr(olay, "en_cok", None) or getattr(olay, "en_cok_yazilanlar", None) or []
+    ilk = en_cok[0] if en_cok else None
+    tepki = str((ilk.get("metin") or ilk.get("mesaj") or "") if isinstance(ilk, dict) else getattr(ilk, "metin", getattr(ilk, "mesaj", "")))[:32].strip()
+    ozet = kanca or tepki or "Chat'in verdiği tepki"
+    title = (f"{slug}: {ozet}")[:60].rstrip(" :–-·") + " #shorts"
+    candidates = [title]
+    if tepki:
+        candidates.append(f"{slug}: {tepki} tepkisi #shorts"[:70])
+    candidates.append(f"{slug} yayınında beklenmedik an #shorts"[:70])
+    description = (f"{slug} kanalından kısa bir an. Kaynak: https://kick.com/{slug}\n"
+                   f"Klip, {slug} yayınından alınmıştır. Yayıncıya aittir.\n\nTarih: {tarih} {saat}\n#shorts")
+    return {"title": title, "title_candidates": list(dict.fromkeys(candidates))[:3],
+            "hook_text": kanca[:80], "description": description,
             "privacy": "private", "thumbnail": "", "video_id": "", "status": "hazir",
             "tags": [], "category_id": "22", "language": "tr", "license": "youtube",
             "made_for_kids": False, "synthetic_media": False, "embeddable": True,
@@ -82,11 +96,19 @@ def olaylari_listele(ek_anahtar=None):
             durum = (olay.kesit_durumu or {}).get("durum")
             if (klasor / "kesit.mp4").is_file() or (klasor / "youtube.json").is_file() or durum in ("kuyrukta", "iniyor", "isleniyor", "vod_bekleniyor") or olay_anahtari(olay) == ek_anahtar:
                 sonuc.append(olay)
-    return sorted(sonuc, key=lambda o: (o.an, o.no), reverse=True)
+    return sorted(sonuc, key=lambda o: (
+        -float((((o.kesit_durumu or {}).get("pencere_sonuc") or {}).get("degerlendirme") or {}).get("yayin_puani", -1)),
+        -float(o.an), -int(o.no)))
 
 
 def metadata_oku(olay):
-    sonuc = varsayilan_metadata(olay); sonuc.update(_json_oku(metadata_yolu(olay), {})); return sonuc
+    sonuc = varsayilan_metadata(olay); sonuc.update(_json_oku(metadata_yolu(olay), {}))
+    kd = _json_oku(Path(olay.klasor_yolu) / "kesit_durumu.json", {}) or {}
+    d = ((kd.get("pencere_sonuc") or {}).get("degerlendirme") or {})
+    if d:
+        sonuc.update(yayin_puani=d.get("yayin_puani"), yayin_sinif=d.get("yayin_sinif"),
+                     yayin_gerekce=d.get("gerekce", ""), yayina_hazir=bool(d.get("yayina_hazir")))
+    return sonuc
 
 
 def metadata_yaz(olay, **degisiklik):
@@ -209,6 +231,10 @@ def yukle(olay, ilerleme=None):
     """Resumable videos.insert; metadata and upload session are saved beside the cut."""
     klasor = Path(olay.klasor_yolu); video = klasor / "kesit.mp4"
     if not video.is_file(): raise RuntimeError("Bu olay için kesit.mp4 hazır değil.")
+    kd = _json_oku(klasor / "kesit_durumu.json", {}) or {}
+    deger = ((kd.get("pencere_sonuc") or {}).get("degerlendirme") or {})
+    if deger.get("yayin_sinif") != "A":
+        raise RuntimeError(f"Bu kesit yayınlanmaya hazır değil ({deger.get('yayin_sinif', 'puanlanmamış')} sınıfı). Taslak olarak kalıyor.")
     veri = metadata_oku(olay); title = str(veri.get("title", "")).strip(); desc = str(veri.get("description", ""))
     if not title: raise RuntimeError("YouTube başlığı boş olamaz.")
     boyut = video.stat().st_size

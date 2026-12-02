@@ -160,6 +160,8 @@ class Motor:
             j = {"id": f"{bilgi['tarih']}/{bilgi['no']}/{tur}", "tur": tur,
                  **{k: bilgi[k] for k in ("klasor", "tarih", "no", "yayinci", "an", "puan")},
                  "tepki_merkez": bilgi.get("tepki_merkez", bilgi["an"]),
+                 "en_cok": bilgi.get("en_cok", []),
+                 "yayin_puani": bilgi.get("etkilesim_puani", bilgi["puan"]),
                  "elle": bool(elle), "yeniden": bool(yeniden), "pencere": pencere or {}, "genis": bool(genis), "kesit": bool(kesit),
                  "eklendi": _simdi(), "deneme": 0, "sonraki": max(sonraki, 0), "aktif": False, "vod_bekle_basi": 0}
             self.isler.append(j)
@@ -800,9 +802,9 @@ class Motor:
             if len(db):
                 klipdb = db[max(0, int(kesit_bas)):int(kesit_bit or len(db))]
                 ozellik["sessizlik_cezasi"] = float(np.mean(klipdb <= medyan + 3)) if len(klipdb) else 0.0
-                ozellik["konusma"] = aktivite
-            # Müzik sezgisi: ses sürekli yüksek, konuşma düşük, durak az.
-            if aktivite > .75 and ozellik["konusma"] < .25 and (sinir_sonuc or {}).get("durak_orani", 0) < .12:
+                ozellik["konusma"] = 0.0
+            # Müzik sezgisi: ses sürekli yüksek, konuşma düşük, durak az, chat tepkisi zayıf.
+            if aktivite > .75 and ozellik["chat_tepki"] < .35 and (sinir_sonuc or {}).get("durak_orani", 0) < .12:
                 ozellik["muzik_cezasi"] = .8
             if tepki_ofset is not None:
                 ozellik["butunluk"] += .35
@@ -814,7 +816,7 @@ class Motor:
             if segmentler:
                 words = sum(len(str(s.get("metin", "")).split()) for s in segmentler)
                 span = max(1.0, float(kesit_bit or len(db)) - float(kesit_bas))
-                ozellik["konusma"] = max(ozellik["konusma"], min(1.0, words / span / 2.5))
+                ozellik["konusma"] = min(1.0, words / span / 2.5)
                 hook = next((str(s.get("metin", "")).strip() for s in segmentler
                              if float(s.get("bas", 9999)) < float(kesit_bas) + 3), "")
             else:
@@ -1008,6 +1010,15 @@ class Motor:
         self.durum_yaz(j, durum="hazir", yuzde=100, asama="", hata=mesaj, sira=0)
         self.meta_ozet(j, self.durumlar.get(j["klasor"], {}))
         d = self.durumlar.get(j["klasor"], {})
+        try:
+            from types import SimpleNamespace
+            from .. import youtube
+            bilgi = SimpleNamespace(tarih=j["tarih"], no=j["no"], klasor_yolu=j["klasor"], yayinci=j["yayinci"],
+                                    an=j["an"], puan=j["puan"], saat=time.strftime("%H:%M", time.localtime(j["an"])),
+                                    kesit_durumu=d, en_cok=j.get("en_cok", []))
+            youtube.metadata_yaz(bilgi)
+        except Exception as e:
+            log.warning("YouTube taslak metadata'sı hazırlanamadı: %s", e)
         # kesit.mp4 asıl çıktı; taslak/tepki/ses üretilemediyse bildirim bunu açıkça söyler
         # dosya yoksa YA DA bu adım hata verdiyse (eski/yarım dosya kalmış olabilir) "üretilemedi" denir
         eksik = [ad for ad, dsy in (("taslak", "taslak.mp4"), ("tepki", "tepki.mp4"), ("ses", "ses_kurgu.wav"))

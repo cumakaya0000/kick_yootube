@@ -198,11 +198,15 @@ class KesitSatiri(QFrame):
             self.upload.setText("Yükleniyor…"); self.upload.setEnabled(False)
         elif s == "hata":
             self.durum.setText("Yükleme hatası"); self.info.setText(self.meta.get("last_error", "Tekrar deneyebilirsin.")); self.info.setToolTip(self.meta.get("last_error", ""))
-            self.upload.setText("Tekrar dene"); self.upload.setEnabled(self._bagli)
+            self.upload.setText("Tekrar dene"); self.upload.setEnabled(self._bagli and self.kesit.is_file() and self.meta.get("yayin_sinif") == "A")
         else:
-            self.durum.setText("Hazır" if self.kesit.is_file() else "Kesit bekleniyor")
-            self.info.setText(f"{self.kesit.stat().st_size / (1024*1024):.1f} MB  ·  {self.kesit.name}" if self.kesit.is_file() else "Kesit oluşturuluyor.")
-            self.upload.setText("YouTube’a yükle"); self.upload.setEnabled(self._bagli and self.kesit.is_file())
+            sinif = self.meta.get("yayin_sinif"); puan = self.meta.get("yayin_puani")
+            gerekce = self.meta.get("yayin_gerekce", "")
+            self.durum.setText((f"Yayına hazır · {puan}/100 · A" if sinif == "A" else f"Taslak · {puan}/100 · {sinif or 'puan bekleniyor'}") if self.kesit.is_file() else "Kesit bekleniyor")
+            boyut = f"{self.kesit.stat().st_size / (1024*1024):.1f} MB  ·  {self.kesit.name}" if self.kesit.is_file() else "Kesit oluşturuluyor."
+            self.info.setText((gerekce + " · " if gerekce else "") + boyut); self.info.setToolTip(gerekce)
+            self.upload.setText("YouTube’a yükle" if sinif == "A" else "Taslak · yükleme kapalı")
+            self.upload.setEnabled(self._bagli and self.kesit.is_file() and sinif == "A")
 
 
 class YoutubeSayfasi(QWidget):
@@ -229,10 +233,11 @@ class YoutubeSayfasi(QWidget):
         self.yenile_d = Dugme("Yenile", "ikincil", "refresh-cw", 36); self.yenile_d.clicked.connect(self.yenile); h.addWidget(self.yenile_d); v.addLayout(h)
         h2 = QHBoxLayout(); self.baglanti = etiket("Google hesabı bağlı değil", "kucuk", T.YAZI2); h2.addWidget(self.baglanti)
         h2.addStretch(1)
-        self.auto = QCheckBox("Kesit hazır olunca otomatik yükle"); self.auto.setChecked(bool(self._otomatik.get("otomatik", False))); self.auto.toggled.connect(self._otomatik_degisti); h2.addWidget(self.auto)
+        self.auto = QCheckBox("Otomatik yükleme kapalı · yalnızca elle yükle"); self.auto.setChecked(False); self.auto.setEnabled(False); self.auto.setToolTip("Kesitler onaylanmadan YouTube'a yüklenmez."); h2.addWidget(self.auto)
         self.auto_gor = QComboBox()
         for label, value in _GORUNURLUK: self.auto_gor.addItem("Otomatik: " + label.lower(), value)
         ix = self.auto_gor.findData(self._otomatik.get("otomatik_gorunurluk", "private")); self.auto_gor.setCurrentIndex(max(0, ix))
+        self.auto_gor.setEnabled(False)
         self.auto_gor.currentIndexChanged.connect(self._otomatik_gorunurluk_degisti); h2.addWidget(self.auto_gor); v.addLayout(h2)
         self.aciklama = etiket("Olay klasörlerindeki kesit.mp4 ve kapak.jpg dosyalarıyla eşzamanlı. Otomatik yükleme yalnız bu ayar açıldıktan sonra hazır olan kesitler için çalışır; varsayılan görünürlük gizlidir.", "kucuk", T.YAZI3)
         self.aciklama.setWordWrap(True); v.addWidget(self.aciklama); self._ayar_baslik = top; top.hide()
@@ -244,7 +249,7 @@ class YoutubeSayfasi(QWidget):
         self.durum_filtre = QComboBox()
         for label, value in (("Tüm kesitler", "all"), ("Hazır", "ready"), ("Bekleyen", "waiting"), ("Yüklenen", "uploaded"), ("Hatalı", "error")): self.durum_filtre.addItem(label, value)
         self.durum_filtre.setFixedWidth(130); fl.addWidget(self.durum_filtre)
-        self.siralama = QComboBox(); self.siralama.addItem("Yeni → eski", "new"); self.siralama.addItem("Eski → yeni", "old"); self.siralama.setFixedWidth(125); fl.addWidget(self.siralama)
+        self.siralama = QComboBox(); self.siralama.addItem("Puanı yüksek olanlar", "score"); self.siralama.addItem("Yeni → eski", "new"); self.siralama.addItem("Eski → yeni", "old"); self.siralama.setFixedWidth(155); fl.addWidget(self.siralama)
         self.gorunum = "card"
         self.gor_kart = ikon_dugme("table-2", "Kart görünümü", "ikincil", 40); self.gor_kart.setCheckable(True); fl.addWidget(self.gor_kart)
         self.gor_izgara = ikon_dugme("layout-grid", "Izgara görünümü", "ikincil", 40); self.gor_izgara.setCheckable(True); fl.addWidget(self.gor_izgara)
@@ -286,7 +291,7 @@ class YoutubeSayfasi(QWidget):
         self.baglanti.setText("Google hesabı bağlı · OAuth token hazır" if bagli else "Google hesabı bağlı değil · önce Google OAuth masaüstü istemci JSON dosyası seç")
         self.bag_d.metin_ata("Hesap izinlerini yenile" if bagli else "Google hesabını bağla")
         self.bag_d.setEnabled(True)
-        for satir in self._satirlar.values(): satir.upload.setEnabled(bagli and satir.kesit.is_file() and satir.meta.get("status") != "yukleniyor" and satir.meta.get("status") != "yuklendi")
+        for satir in self._satirlar.values(): satir.upload.setEnabled(bagli and satir.kesit.is_file() and satir.meta.get("yayin_sinif") == "A" and satir.meta.get("status") not in ("yukleniyor", "yuklendi"))
 
     def _baglan(self):
         prefs = YT.ayarlari_oku(); yol = prefs.get("client_secret", "")
@@ -372,12 +377,15 @@ class YoutubeSayfasi(QWidget):
             key = YT.olay_anahtari(o); row = self._satirlar.get(key); meta = YT.metadata_oku(o); has_video = (Path(o.klasor_yolu) / "kesit.mp4").is_file()
             if aran and aran not in str(o.yayinci).casefold(): continue
             if tarih and str(o.tarih) != tarih: continue
-            if sec == "ready" and (not has_video or meta.get("status") in ("yuklendi", "hata")): continue
+            if sec == "ready" and (not has_video or meta.get("status") in ("yuklendi", "hata") or meta.get("yayin_sinif") != "A"): continue
             if sec == "waiting" and (has_video or meta.get("status") == "yuklendi"): continue
             if sec == "uploaded" and meta.get("status") != "yuklendi": continue
             if sec == "error" and meta.get("status") != "hata": continue
             if row: olaylar.append((o, row))
-        olaylar.sort(key=lambda pair: (pair[0].an, pair[0].no), reverse=self.siralama.currentData() == "new")
+        if self.siralama.currentData() == "score":
+            olaylar.sort(key=lambda pair: (float(YT.metadata_oku(pair[0]).get("yayin_puani") or -1), pair[0].an), reverse=True)
+        else:
+            olaylar.sort(key=lambda pair: (pair[0].an, pair[0].no), reverse=self.siralama.currentData() == "new")
         columns = 2 if self.gorunum == "grid" else 1
         while self.iv.count(): self.iv.takeAt(0)
         for i, (_o, row) in enumerate(olaylar):
@@ -463,15 +471,8 @@ class YoutubeSayfasi(QWidget):
         if satir: satir.info.setText(f"YouTube’a yükleniyor · %{n}")
 
     def _otomatik_yukle(self):
-        prefs = self._otomatik
-        if not prefs.get("otomatik") or not YT.bagli_mi(): return
-        since = float(prefs.get("otomatik_baslangic", 0) or 0)
-        for olay in self._olaylar:
-            video = Path(olay.klasor_yolu) / "kesit.mp4"
-            if not video.is_file() or video.stat().st_mtime < since: continue
-            meta = YT.metadata_oku(olay)
-            if meta.get("status") in ("yuklendi", "yukleniyor", "hata") or YT.olay_anahtari(olay) in self._yuklenenler: continue
-            self._yukleme_baslat(olay, otomatik=True)
+        # Aday puanlaması kullanıcı onayı yerine geçmez; yükleme daima elle başlatılır.
+        return
 
     def _kapak_islemleri(self):
         if not YT.bagli_mi(): return
