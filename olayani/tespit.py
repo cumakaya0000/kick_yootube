@@ -10,6 +10,8 @@ Dinleyicinin kapalı olduğu aralıklar (`bosluk_sn` boyunca hiç mesaj yok) nor
 import json
 import math
 import time
+import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -26,6 +28,34 @@ VARSAYILAN = {"pencere_sn": 10, "taban_dk": 10, "taban_min_dk": 3, "taban_max_ge
               "taban_alt_sinir": 0.2, "esik_kat": 3.0, "min_mesaj": 20, "sogume_sn": 60,
               "bosluk_sn": 60, "once_sn": 25, "sonra_sn": 10, "klip_sonra_sn": 180,
               "klip_pencere_sn": 120, "klip_esik": 2}
+
+# Kısa ve güçlü chat tepkileri ("oha", kahkaha, büyük harf, klavye ezmesi) olay
+# anını seçerken yardımcı sinyaldir. Tek başına olay üretmez; rutin mesajları da
+# bu puana dahil etmeyiz.
+_TEPKI_RE = re.compile(r"(?:\bo+h+a+\b|\bwtf\b|\bwth\b|\byok art[ıi]k\b|\bbu ne\b|\bhadi ya\b|"
+                      r"\bya+r+a+b+i+\b|\bvay+\b|😂|🤣|😱|😮|😳|💀|💥|😆|😁|😡|🤯|[!?]{2,})", re.I)
+_RUTIN_RE = re.compile(r"(?:^!\S+|hoş\s*geldi|hosgeldi|^selam|^merhaba|^mrb|^sa$|^as$|günaydın|"
+                       r"iyi akşamlar|abone\s*ol|teşekkür|tesekkur|gifted|subscribed|bağış|bagis|takip\s*et)", re.I)
+
+
+def _olay_penceresi(msj, bas, son, taban_hiz):
+    """Bir olası 10 sn'lik pencerenin etkileşim puanı ve katılımcı sayısı."""
+    secilen = [m for m in msj if bas <= m[0] <= son]
+    if not secilen:
+        return 0.0, 0, 0.0
+    icerikler = [m[2].strip() for m in secilen if m[2].strip() and not _RUTIN_RE.search(m[2].strip())]
+    yazar = {m[1].casefold() for m in secilen if m[1]}
+    tepki = sum(bool(_TEPKI_RE.search(x)) for x in icerikler)
+    buyuk = sum(sum(c.isupper() for c in x if c.isalpha()) / max(1, sum(c.isalpha() for c in x)) >= .7
+                and sum(c.isalpha() for c in x) >= 5 for x in icerikler)
+    hiz = len(secilen) / max(1, son - bas + 1)
+    # Hız tek başına puanın çoğunu belirlemesin: katılımcı çeşitliliği ve gerçek
+    # tepki içeriği aynı yoğunluktaki kopya/spam pencerelerinden ayrıştırsın.
+    puan = min(1.0, hiz / max(taban_hiz * 4, 1.0)) * .45
+    puan += min(1.0, len(yazar) / 12) * .25
+    puan += min(1.0, tepki / max(2, len(secilen) * .2)) * .20
+    puan += min(1.0, buyuk / max(2, len(secilen) * .2)) * .10
+    return puan, len(yazar), tepki / max(1, len(secilen))
 
 
 def ayarlar():
@@ -183,6 +213,7 @@ def tespit_et(yayinci, a=None, son_sn=None):
         else:
             gruplar.append([s])
     adaylar = []
+    mesaj_zamanlari = [m[0] for m in msj]
     for g in gruplar:
         ort, sapma = taban(g[0])
         normal = max(ort, a["taban_alt_sinir"])
@@ -193,10 +224,30 @@ def tespit_et(yayinci, a=None, son_sn=None):
             if sayi[s] >= esik_hiz:
                 an = s
                 break
+        # Eşiğin ilk aşıldığı saniye klip için erkenci olabilir. Sıçrama içindeki
+        # pencereleri, hıza ek olarak farklı katılımcı ve tepki içeriğiyle puanla;
+        # en canlı 10 sn'yi olayın merkezine al. Eski davranış yedek olarak kalır.
+        lo = bisect_left(mesaj_zamanlari, t0 + g[0] - W + 1)
+        hi = bisect_right(mesaj_zamanlari, t0 + g[-1])
+        aday_mesaj = msj[lo:hi]
+        en_iyi = None
+        for bitis_s in range(g[0], g[-1] + 1):
+            puan, katilimci, tepki_orani = _olay_penceresi(
+                aday_mesaj, t0 + bitis_s - W + 1, t0 + bitis_s, normal)
+            s = max(g[0], bitis_s - W // 2)
+            secim = (puan, hiz[bitis_s], -abs(s - an), s, katilimci, tepki_orani)
+            if en_iyi is None or secim[:3] > en_iyi[:3]:
+                en_iyi = secim
+        if en_iyi and en_iyi[0] > 0:
+            _, _, _, an, katilimci, tepki_orani = en_iyi
+        else:
+            katilimci, tepki_orani = 0, 0.0
         tepe = max(range(g[0], g[-1] + 1), key=lambda s: hiz[s])
         adaylar.append({"tur": "hiz", "an": t0 + an, "bitis": t0 + g[-1], "tepe_an": t0 + tepe,
                         "normal": normal, "sapma": sapma, "tepe_hiz": hiz[tepe],
-                        "guc": hiz[tepe] / normal, "z": (hiz[tepe] - ort) / sapma if sapma else None})
+                        "guc": hiz[tepe] / normal, "z": (hiz[tepe] - ort) / sapma if sapma else None,
+                        "etkilesim_puani": round(en_iyi[0], 3) if en_iyi else 0.0,
+                        "katilimci_sayisi": katilimci, "tepki_orani": round(tepki_orani, 3)})
 
     # 2) Sadece klip linkiyle sıçrama (hız sıçramasına denk gelmeyenler)
     klipler = klipleri_oku(yayinci, son_sn)
@@ -214,7 +265,8 @@ def tespit_et(yayinci, a=None, son_sn=None):
         normal = max(tb[0], a["taban_alt_sinir"]) if tb else None
         h = hiz[s] if 0 <= s < n else 0
         adaylar.append({"tur": "klip", "an": ilk, "bitis": tj, "tepe_an": ilk, "normal": normal,
-                        "sapma": tb[1] if tb else None, "tepe_hiz": h,
+                        "sapma": tb[1] if tb else None, "tepe_hiz": h, "etkilesim_puani": 0.0,
+                        "katilimci_sayisi": 0, "tepki_orani": 0.0,
                         "guc": h / normal if normal else 0.0, "z": None})
 
     # Ayrıntılar: pencere mesajları, en çok yazılanlar, klip sayısı, VOD zamanı
@@ -223,6 +275,7 @@ def tespit_et(yayinci, a=None, son_sn=None):
         bas, son = c["an"] - a["once_sn"], c["an"] + a["sonra_sn"]
         pencere = [m for m in msj if bas <= m[0] <= son]
         c["pencere_mesaj"] = len(pencere)
+        c["katilimci_sayisi"] = len({m[1].casefold() for m in pencere if m[1]})
         c["en_cok"] = Counter(m[2] for m in pencere).most_common(5)
         kl = [k for k in klipler if bas <= k[0] <= c["an"] + a["klip_sonra_sn"]]
         c["klip_sayisi"] = len(kl)
