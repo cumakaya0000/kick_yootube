@@ -37,6 +37,6 @@ dislanan = ["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", 
 a = Analysis([os.path.join(SPECPATH, "girdi.py")], pathex=[KOK], binaries=binaries, datas=datas, hiddenimports=hiddenimports,
              excludes=dislanan, noarchive=False)
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="OlayAni", console=False,
+exe = EXE(pyz, a.scripts, [("X utf8_mode=1", None, "OPTION")], exclude_binaries=True, name="OlayAni", console=False,
           icon=os.path.join(SPECPATH, "olay-ani.ico"), version=None, upx=False)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="OlayAni")

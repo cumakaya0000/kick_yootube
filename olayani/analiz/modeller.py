@@ -11,7 +11,7 @@ from pathlib import Path
 
 import requests
 
-from .. import ag
+from .. import ag, sistem
 from ..kick_api import KOK, ayar_oku
 
 HF = "https://huggingface.co"
@@ -247,6 +247,8 @@ def pip_ortami():
 
 def pip_kur(log=print):
     """PIP_PAKETLER'i .venv'e: tekerlekler önce kendi indiricimizle (devam+hız sınırı), sonra pip --no-index. Kuruluysa atlar."""
+    if sistem.paketli_mi():                 # Windows exe: paketler exe'nin içinde, pip yok
+        return "atlandi"
     py = sys.executable
     kontrol = subprocess.run([py, "-c", "import faster_whisper, ctranslate2, nvidia.cudnn, nvidia.cublas"], capture_output=True)
     if kontrol.returncode == 0:
@@ -257,7 +259,7 @@ def pip_kur(log=print):
     env = pip_ortami()
     if not rapor.exists():
         r = subprocess.run([py, "-m", "pip", "install", "--dry-run", "--quiet", "--report", str(rapor), "--only-binary=:all:", *PIP_PAKETLER],
-                           env=env, capture_output=True, text=True)
+                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if not rapor.exists():
             raise IndirmeHatasi("pip çözümlemesi başarısız: " + r.stderr[-300:])
     duraklat = kesit_indiriyor_mu if ayar()["kesitte_duraklat"] else None
@@ -265,7 +267,7 @@ def pip_kur(log=print):
         di = i["download_info"]
         indir(di["url"], tk / di["url"].rsplit("/", 1)[1], None, di["archive_info"]["hashes"]["sha256"], duraklat=duraklat, log=log)
     r = subprocess.run([py, "-m", "pip", "install", "--quiet", "--no-index", "--find-links", str(tk), *PIP_PAKETLER], env=env,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         raise IndirmeHatasi("pip kurulumu başarısız: " + r.stderr[-300:])
     return "kuruldu"
@@ -284,6 +286,10 @@ def hepsini_kur(log=print, pip=True, ogeler=("llama_cpp", "whisper", "gemma", "g
 
 def durum():
     """-> {'pip': bool, 'whisper': bool, 'gemma': bool, 'llama_cpp': bool, 'dizin': str} (ağ yok)."""
-    k = subprocess.run([sys.executable, "-c", "import faster_whisper, ctranslate2"], capture_output=True).returncode == 0
+    if sistem.paketli_mi():
+        import importlib.util
+        k = all(importlib.util.find_spec(a) for a in ("faster_whisper", "ctranslate2"))
+    else:
+        k = subprocess.run([sys.executable, "-c", "import faster_whisper, ctranslate2"], capture_output=True).returncode == 0
     return {"pip": k, "whisper": bool(yol("whisper")), "gemma": bool(yol("gemma")), "gemma_gorsel": bool(yol("gemma_gorsel")), "llama_cpp": bool(yol("llama_cpp")),
             "dizin": str(dizin())}

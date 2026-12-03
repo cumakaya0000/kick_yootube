@@ -2211,7 +2211,7 @@ def klip_bilgisi(dosya):
     if not kucuk.exists():
         r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file", "-ss", str(max(0.0, b["sure_sn"] / 2)),
                             "-i", str(yol), "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", str(kucuk)],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         if r.returncode != 0 or not kucuk.exists():
             kucuk = None
     return {"sure_sn": b["sure_sn"], "genislik": v.get("genislik", 0), "yukseklik": v.get("yukseklik", 0),

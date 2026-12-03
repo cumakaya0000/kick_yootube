@@ -74,7 +74,8 @@ class _YayinciSecici(QWidget):
 
     def sec(self, slug, yay=True):
         self._slug = slug
-        for s, b in self._d.items(): b.setChecked(s == slug)
+        for s, b in self._d.items():
+            if shiboken6.isValid(b): b.setChecked(s == slug)
         if yay: self.secildi.emit(slug)
 
     def secili(self): return self._slug

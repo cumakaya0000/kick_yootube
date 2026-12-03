@@ -676,7 +676,7 @@ class AyarV3Mixin:
         k = AyarBolumu("Kurulum sihirbazı", "İlk açılıştaki adımları yeniden göster.")
         self.sihirbaz_btn = dugme_kilitle(Dugme("Sihirbazı yeniden aç", "ikincil", "wand-2", 36))
         self.sihirbaz_btn.clicked.connect(self._v3_sihirbaz)
-        k.satir("İlk açılış sihirbazı", "Kick anahtarları, bağlantı, YouTube ve modeller için adım adım kurulum.", self.sihirbaz_btn)
+        k.satir("İlk açılış sihirbazı", "Otomatik kurulum, sabit adres, Kick dersi ve YouTube: adım adım.", self.sihirbaz_btn)
         try:
             from arayuz import sihirbaz as _s  # noqa: F401
         except Exception:       # noqa

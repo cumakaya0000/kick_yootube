@@ -85,13 +85,67 @@ def guvenli_ac(arsiv, hedef):
         raise RuntimeError("Arşivde tailscale/tailscaled bulunamadı.")
 
 
+def _indir_dogrula(s, url, hedef, bildir):
+    """url'yi hedefe indirir, yanındaki .sha256 ile doğrular. Tutmazsa RuntimeError."""
+    sha = s.get(url + ".sha256", timeout=20)
+    sha.raise_for_status()
+    beklenen = sha.text.split()[0].strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", beklenen):
+        raise RuntimeError("sha256 dosyası geçersiz.")
+    h = hashlib.sha256()
+    with s.get(url, stream=True, timeout=(20, 60)) as r:
+        r.raise_for_status()
+        toplam, alinan = int(r.headers.get("Content-Length") or 0), 0
+        with open(hedef, "wb") as f:
+            for parca in r.iter_content(1 << 16):
+                f.write(parca)
+                h.update(parca)
+                alinan += len(parca)
+                if toplam:
+                    bildir(5 + int(85 * alinan / toplam), "İndiriliyor")
+    if h.hexdigest() != beklenen:
+        raise RuntimeError("İndirilen dosyanın sha256 değeri tutmuyor; silindi.")
+
+
+def _yonetici_calistir(dosya, arg):
+    """Windows: tek bir yönetici onayı (UAC) penceresiyle çalıştırır ve bitmesini bekler. -> çıkış kodu."""
+    import subprocess
+    kod = ("$p = Start-Process -FilePath $env:OA_DOSYA -ArgumentList $env:OA_ARG -Verb RunAs -Wait -PassThru; exit $p.ExitCode")
+    import os
+    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", kod], timeout=900,
+                          env=dict(os.environ, OA_DOSYA=dosya, OA_ARG=arg), creationflags=sistem.alt_surec_bayraklari()).returncode
+
+
+def _windows_kur(bildir, s, taban):
+    """Resmi MSI'ı indirir, doğrular, kurar (Windows bir kez 'Evet' sorar). Olmazsa indirme sayfası bağlantısı döner."""
+    hedef = klasor()
+    hedef.mkdir(parents=True, exist_ok=True)
+    msi = hedef / "tailscale-kurulum.msi"
+    try:
+        bildir(2, "Sürüm aranıyor")
+        j = s.get(taban + "?mode=json", timeout=20).json()
+        ad = (j.get("MSIs") or {}).get(_mimari() or "")
+        if not ad or not re.fullmatch(r"tailscale-setup-[\w.]+-\w+\.msi", ad):
+            raise RuntimeError("Bu bilgisayar için Tailscale kurucusu bulunamadı.")
+        _indir_dogrula(s, taban + ad, msi, bildir)
+        bildir(92, "Kuruluyor; Windows sorarsa 'Evet'e bas")
+        kod = _yonetici_calistir("msiexec.exe", f'/i "{msi}" /passive /norestart')
+        if kod not in (0, 3010) or not kurulu_mu():
+            raise RuntimeError("kurulum onaylanmadı" if kod in (1, 1223, 1602) else f"kurulum kodu {kod}")
+    except Exception as e:      # noqa
+        return {"ok": False, "neden": f"Tailscale kurulamadı: {e}. Tekrar dene ya da açılan sayfadan elle kur.", "baglanti": WINDOWS_KURUCU, "yol": ""}
+    finally:
+        msi.unlink(missing_ok=True)
+    bildir(100, "Hazır")
+    return {"ok": True, "neden": "", "yol": ikili()}
+
+
 def indir(ilerleme=None, oturum=None, taban=TABAN):
     """Linux: indir + doğrula + aç. -> {'ok','neden','yol'}. ilerleme(yuzde:int, metin:str). Windows: kurulu değilse resmi kurucu bağlantısı."""
     if sistem.WINDOWS:
         if kurulu_mu():
             return {"ok": True, "neden": "", "yol": ikili()}
-        return {"ok": False, "neden": "Tailscale kurulu değil. Resmi kurucuyu çalıştır (yönetici izni ister), sonra buraya dön.",
-                "baglanti": WINDOWS_KURUCU, "yol": ""}
+        return _windows_kur(ilerleme or (lambda y, m: None), oturum or ag.oturum(), taban)
     bildir = ilerleme or (lambda y, m: None)
     s = oturum or ag.oturum()
     hedef = klasor()
@@ -100,25 +154,7 @@ def indir(ilerleme=None, oturum=None, taban=TABAN):
     try:
         bildir(2, "Sürüm aranıyor")
         ad, url = surum_bul(s, taban)
-        sha = s.get(url + ".sha256", timeout=20)
-        sha.raise_for_status()
-        beklenen = sha.text.split()[0].strip().lower()
-        if not re.fullmatch(r"[0-9a-f]{64}", beklenen):
-            raise RuntimeError("sha256 dosyası geçersiz.")
-        h = hashlib.sha256()
-        with s.get(url, stream=True, timeout=(20, 60)) as r:
-            r.raise_for_status()
-            toplam = int(r.headers.get("Content-Length") or 0)
-            alinan = 0
-            with open(arsiv, "wb") as f:
-                for parca in r.iter_content(1 << 16):
-                    f.write(parca)
-                    h.update(parca)
-                    alinan += len(parca)
-                    if toplam:
-                        bildir(5 + int(85 * alinan / toplam), "İndiriliyor")
-        if h.hexdigest() != beklenen:
-            raise RuntimeError("İndirilen dosyanın sha256 değeri tutmuyor; silindi.")
+        _indir_dogrula(s, url, arsiv, bildir)
         bildir(92, "Açılıyor")
         guvenli_ac(arsiv, hedef)
     except Exception as e:      # noqa

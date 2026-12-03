@@ -50,7 +50,10 @@ def qt_gozcu():
     sys.excepthook = lambda t, v, tb: (_istisnalar.append(f"{t.__name__}: {v}"), eski(t, v, tb))
     eski_t = threading.excepthook
     threading.excepthook = lambda a: (_istisnalar.append(f"(thread) {a.exc_type.__name__}: {a.exc_value}"), eski_t(a))
+    import gc
+    gc.disable()            # uygulamadaki gibi (giris.py): çöp toplama yalnız ana iş parçacığında; arka iş parçacığında Qt nesnesi yıkmak çöker
     yield
+    gc.enable()
     shutil.rmtree(_CFG, ignore_errors=True)
     sys.excepthook = eski; threading.excepthook = eski_t; qInstallMessageHandler(None)
 
@@ -73,6 +76,8 @@ def qt_temiz_olmali(qt_gozcu):
     """Test boyunca çıkan her Qt uyarısı / yakalanmamış istisna testi başarısız yapar."""
     m0, i0 = len(_mesajlar), len(_istisnalar)
     yield
+    import gc
+    if gc.get_count()[0] > 20000: gc.collect()
     yeni_m, yeni_i = _mesajlar[m0:], _istisnalar[i0:]
     assert not yeni_i, f"yakalanmamış istisna: {yeni_i}"
     assert not yeni_m, f"Qt uyarısı: {yeni_m}"

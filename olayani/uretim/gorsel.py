@@ -1,4 +1,5 @@
 """Yorum görselleri: şeffaf zeminli, Kick chat satırı görünümlü PNG (Pillow). Ekran görüntüsü alınmaz."""
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -8,7 +9,10 @@ from PIL import Image, ImageDraw, ImageFont
 from . import rozet
 from .veri import parcala
 
-FONT_DIZ = [Path("/usr/share/fonts/noto"), Path(__file__).parent / "fontlar"]
+FONT_DIZ = [Path("/usr/share/fonts/noto"), Path(__file__).parent / "fontlar"]      # metin yazı tipi programla gelir (Windows/Ubuntu'da sistemde yok)
+EMOJI_ADAY = [Path("/usr/share/fonts/noto/NotoColorEmoji.ttf"), Path("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"),
+              Path("/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf"), Path("/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf"),
+              Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "seguiemj.ttf"]
 GENISLIK, YAZI, S = 940, 40, 2   # S: süper örnekleme (kenar yumuşatma)
 RENK_ROZET = {"subscriber": ("#00e701", "#04210a", "★"), "moderator": ("#00a3ff", "#001a2b", "M"),
               "vip": ("#e8a3ff", "#2a0a3a", "V"), "og": ("#ffb100", "#2b1c00", "OG"),
@@ -30,8 +34,12 @@ def _font(ad, boyut):
 
 @lru_cache(maxsize=1)
 def _emoji_font():
-    y = _font_yolu("NotoColorEmoji.ttf")
-    return ImageFont.truetype(y, 109) if y else None
+    for y in EMOJI_ADAY:
+        try:
+            return ImageFont.truetype(str(y), 109)
+        except OSError:
+            continue
+    return None
 
 
 def _emoji_mi(c):

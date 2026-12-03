@@ -61,7 +61,7 @@ def oturum_ayari():
 
 def alt_surec_calistir(komut, timeout=None, **kw):
     """subprocess.run(capture_output, text) benzeri; iptal edilebilir. -> (returncode, stdout, stderr). İptalde Iptal fırlatır."""
-    p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **oturum_ayari(), **kw)
+    p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", **oturum_ayari(), **kw)
     bitti = threading.Event()
     if getattr(_IPTAL, "o", None) is not None:
         _iptal_bekci(p, bitti)
@@ -271,7 +271,7 @@ def ffmpeg_calistir(args, ad, toplam_sn=None, ilerle=None):
     komut = oncelik_oneki() + ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "warning", "-progress", "pipe:1", "-nostats"] + girdi
     log(f"[{ad}] " + " ".join(komut))
     t0 = time.time()
-    p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **oturum_ayari())
+    p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1, **oturum_ayari())
     durum = {"bellek": False, "dur": False, "tepe": 0.0}
     iptal_bitti = threading.Event()
     if getattr(_IPTAL, "o", None) is not None:

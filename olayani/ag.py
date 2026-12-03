@@ -50,7 +50,7 @@ def gecit_oku(yol=None):
     """Varsayılan ağ geçidi IPv4 (en düşük metrikli 0.0.0.0/0 rotası) ya da None. Önbelleksiz."""
     if yol is None and WINDOWS:
         try:
-            r = subprocess.run(["route", "print", "-4", "0.0.0.0"], capture_output=True, text=True, timeout=5,
+            r = subprocess.run(["route", "print", "-4", "0.0.0.0"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
                                creationflags=0x08000000)
             return gecit_windows_ayristir(r.stdout)
         except (OSError, subprocess.SubprocessError):

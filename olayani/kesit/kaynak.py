@@ -335,7 +335,7 @@ def segment_indir(sess, seg, hedef, hiz_kbps, hiz, iptal):
 def _calistir(kmt, zaman):
     """subprocess.run benzeri; ama kendi süreç grubunda çalışır: zaman aşımında yt-dlp + altındaki ffmpeg birlikte öldürülür."""
     from ..oncelik import onek
-    p = subprocess.Popen(onek() + list(kmt), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=ortak.temiz_ortam(),
+    p = subprocess.Popen(onek() + list(kmt), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=ortak.temiz_ortam(),
                          **sistem.yeni_oturum_ayari())
     try:
         out, err = p.communicate(timeout=zaman)
@@ -379,7 +379,7 @@ def ytdlp_ts(dosya, hedef):
     try:
         p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,start_time",
                             "-show_entries", "packet=pts_time", "-read_intervals", "%+3", "-of", "json", str(dosya)],
-                           capture_output=True, text=True, timeout=120, env=ortak.temiz_ortam())
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, env=ortak.temiz_ortam())
         d = json.loads(p.stdout or "{}")
         codec = ((d.get("streams") or [{}])[0].get("codec_name") or "").lower()
         bas = float((d.get("streams") or [{}])[0].get("start_time") or 0)
@@ -396,7 +396,7 @@ def ytdlp_ts(dosya, hedef):
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", str(dosya), "-map", "0:v:0", "-map", "0:a:0?",
                             "-c", "copy", "-bsf:v", bsf, "-f", "mpegts", str(hedef)],
-                           capture_output=True, text=True, timeout=600, env=ortak.temiz_ortam())
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, env=ortak.temiz_ortam())
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Gecici(f"TS çevirimi çalışmadı: {str(e)[:80]}", "dosya_bozuk")
     if r.returncode != 0 or not hedef.is_file() or hedef.stat().st_size < 1000:

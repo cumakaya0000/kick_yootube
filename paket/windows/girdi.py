@@ -58,6 +58,13 @@ def main():
         sys.argv = [a[1]] + a[2:]
         runpy.run_module(a[1], run_name="__main__", alter_sys=True)
         return 0
+    if len(a) >= 2 and a[0] == "-c":                       # alt süreç: kısa kod (tepsideki "Tamamen kapat" vb.)
+        sys.argv = ["-c"] + a[2:]
+        exec(compile(a[1], "<olayani>", "exec"), {"__name__": "__main__"})
+        return 0
+    if a and os.path.basename(a[0]) == "uygulama.py":       # "pythonw uygulama.py ..." karşılığı: arayüzün kendisi
+        a = a[1:]
+        sys.argv = [sys.argv[0]] + a
     if a and a[0].endswith(".py") and not a[0].startswith("-"):   # alt süreç: kök betik (dinle.py vb.)
         yol = os.path.join(str(P.KOD), os.path.basename(a[0]))
         sys.argv = [yol] + a[1:]

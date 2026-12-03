@@ -197,7 +197,7 @@ class Ngrok(Saglayici):
     def _bayrak_var(self, ikili, ad):
         if self._bayraklar is None:
             try:
-                r = subprocess.run([ikili, "http", "--help"], capture_output=True, text=True, timeout=15,
+                r = subprocess.run([ikili, "http", "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
                                    **({"creationflags": sistem.alt_surec_bayraklari()} if sistem.WINDOWS else {}))
                 self._bayraklar = (r.stdout or "") + (r.stderr or "")
             except (OSError, subprocess.SubprocessError):

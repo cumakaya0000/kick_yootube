@@ -20,7 +20,7 @@ def _arac(ad):
 def _sure(yol):
     try:
         r = subprocess.run([_arac("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(yol)],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         return float(r.stdout.strip())
     except (ValueError, OSError, subprocess.SubprocessError):
         return 0.0

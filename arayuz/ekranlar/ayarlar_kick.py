@@ -8,7 +8,8 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 from arayuz import depo_f2 as D
 from arayuz.ortak import sinirlar as SN
 from arayuz.ortak import tema as T
-from arayuz.ortak.bilesenler2 import Anahtar, AyarBolumu, etiket
+from arayuz.ortak.bilesenler import Dugme
+from arayuz.ortak.bilesenler2 import Anahtar, AyarBolumu, dugme_kilitle, etiket
 from arayuz.ortak.kick_kartlari import KickHesapKarti, KurulumDenetimi, TailscaleKarti, hata_cumlesi
 
 
@@ -39,6 +40,10 @@ class KickAyarMixin:
             return False
 
     # ------------------------------------------------------------ kurulum
+    def _ders_ac(self):
+        from arayuz.sihirbaz import A_KICK, sihirbazi_ac
+        sihirbazi_ac(self.window() if self.pencere is None else self.pencere, adim=A_KICK)
+
     def _kick_kur(self):
         # --- Kick bölümü
         gl = self.sayfa["kick"]
@@ -46,6 +51,9 @@ class KickAyarMixin:
         gl.addWidget(self.kick_hesap)
         k = AyarBolumu("Kurulumu denetle", "Chat'in sana ulaşması için gereken her adım tek tek denetlenir; eksik olanın ne yapılacağı yanında yazar.")
         self.kick_denetim = KurulumDenetimi(self._kick_sv, self._toast)
+        self.b_ders = dugme_kilitle(Dugme("Dersi aç", "ikincil", "wand-2", 36))
+        self.b_ders.clicked.connect(self._ders_ac)
+        k.satir("Adım adım Kick dersi", "Kick'te hangi düğmeye basacağın, hangi kutuya ne yazacağın tek tek anlatılır.", self.b_ders)
         k.ekle(self.kick_denetim, False)
         gl.addWidget(k)
         # --- Sınırlar bölümü

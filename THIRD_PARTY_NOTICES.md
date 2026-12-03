@@ -230,3 +230,5 @@ Olay Anı, aşağıdaki açık kaynak çalışmalardan yararlanır. Projenin ken
 | streamlink, python-mpv, curl_cffi, WeasyPrint, keyring, cryptography, PyYAML, ruamel.yaml, numpy, Pillow, pyqtgraph | Kendi lisansları (BSD/MIT/Apache/LGPL) | pip ile kurulur |
 
 Ayrıntılı sürüm bilgisi: `pip list` / paket meta verileri. Bu tablo bilgilendirme amaçlıdır; bağlayıcı olan her bileşenin kendi lisans dosyasıdır.
+
+- **Noto Sans / Noto Sans Mono** (olayani/uretim/fontlar) — SIL Open Font License 1.1; lisans metni aynı klasörde `OFL.txt`.

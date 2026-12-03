@@ -673,7 +673,7 @@ def bildir_eylemli(baslik: str, metin: str = "", acil: bool = False, eylem: str 
         return False
     try:
         r = subprocess.run([ns, "-a", "Olay Anı", "-u", "critical" if acil else "normal", "-t", "15000", "-A", f"ac={eylem}",
-                            "--", baslik, metin], capture_output=True, text=True, timeout=bekle)
+                            "--", baslik, metin], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=bekle)
         return r.stdout.strip() == "ac"
     except Exception:       # noqa
         return False
@@ -870,7 +870,7 @@ def cuda_bilgi(yenile: bool = False) -> dict:
     smi = arac_bul("nvidia-smi")
     if smi:
         try:
-            r = subprocess.run([smi, "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, timeout=8,
+            r = subprocess.run([smi, "--query-gpu=name", "--format=csv,noheader"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8,
                                creationflags=alt_surec_bayraklari())
             adlar = [s.strip() for s in r.stdout.splitlines() if s.strip()]
             if r.returncode == 0 and adlar:

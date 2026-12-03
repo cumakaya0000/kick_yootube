@@ -71,8 +71,24 @@ jobs:
         run: |
           ./dist/OlayAni/OlayAni.exe --surum | Tee-Object -Variable v
           if (-not $v) { throw "--surum boş" }
-          ./dist/OlayAni/OlayAni.exe --duman
-          if ($LASTEXITCODE -ne 0) { throw "--duman başarısız" }
+          function Dene($arg) {
+            $p = Start-Process -FilePath ./dist/OlayAni/OlayAni.exe -ArgumentList $arg -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "başarısız ($($p.ExitCode)): $arg" }
+          }
+          Dene "--duman"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          # Programın bütün parçaları exe'nin içinde mi: arayüz, yapay zekâ, PDF, video
+          Set-Content duman.py -Encoding utf8 -Value @"
+          import faster_whisper, ctranslate2, weasyprint, yt_dlp, streamlink, curl_cffi, pyqtgraph
+          from PySide6.QtWidgets import QApplication
+          a = QApplication([])
+          import arayuz.pencere, arayuz.sihirbaz, arayuz.tepsi_hafif, olayani.kurulum_oto as k
+          eksik = [x['kod'] for x in k.durum() if not x['tamam'] and x['kod'] in ('ffmpeg', 'ytdlp', 'cloudflared', 'sistem')]
+          open('duman_sonuc.txt', 'w', encoding='utf-8').write('EKSIK ' + ','.join(eksik) if eksik else 'TAMAM')
+          "@
+          Dene @("-c", '"exec(open(''duman.py'',encoding=''utf-8-sig'').read())"')
+          $s = Get-Content duman_sonuc.txt; Write-Host $s
+          if ($s -ne "TAMAM") { throw "pakette eksik: $s" }
 
       - name: Inno Setup kur ve derle
         shell: pwsh

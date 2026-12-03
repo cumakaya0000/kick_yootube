@@ -25,7 +25,7 @@ def test_hafif_tepsi_agir_modul_yuklemez_ve_kucuk(tmp_path):
         app = tepsi_hafif.main(["x", "--tepside"], test=True)
         app.processEvents()
         pss = 0
-        for s in open("/proc/self/smaps_rollup"):
+        for s in (open("/proc/self/smaps_rollup") if os.path.exists("/proc/self/smaps_rollup") else ()):      # Windows/macOS: bellek ölçümü yok
             if s.startswith("Pss:"): pss = int(s.split()[1]) / 1024
         yasak = ("PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtMultimedia", "PySide6.QtWebEngine", "PySide6.QtSvg", "mpv", "olayani", "requests", "yaml",
                  "arayuz.pencere", "arayuz.depo", "arayuz.ekranlar", "arayuz.ortak")

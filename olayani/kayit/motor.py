@@ -51,7 +51,7 @@ def acik_mi(slug):
 def ffprobe_sure(yol):
     try:
         r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(yol)],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         return float((r.stdout or "").strip() or 0)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return 0.0

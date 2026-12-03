@@ -222,8 +222,7 @@ def test_tailscale_windows_kurucu_ve_kota_kisayolu(ks, monkeypatch):
     s, q = ks.s, ks.q; t = s.ts_kart
     ks.ts.update(kurulum_baglantisi="https://tailscale.com/download/windows")
     monkeypatch.setattr(s, "_kick_kota_var", lambda: True); t._kota_al = lambda: True
-    s.git("baglanti"); q.waitUntil(lambda: t.satirlar[0].eylem(0) is not None and t.satirlar[0].eylem(0).text() == "Kurucuyu aç", timeout=5000)
-    t.satirlar[0].eylem(0).click(); assert ks.acilan[-1] == "https://tailscale.com/download/windows"
+    s.git("baglanti"); q.waitUntil(lambda: t.satirlar[0].eylem(0) is not None and t.satirlar[0].eylem(0).text() == "İndir ve kur", timeout=5000)
     q.waitUntil(lambda: t.kota_kutu.isVisibleTo(t), timeout=5000)
     assert "Sınırsız bağlantıya geç" in t.b_kota.text()
     t.b_kota.click()                                                                  # kısayol hata vermez, kartı gösterir

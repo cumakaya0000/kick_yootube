@@ -450,6 +450,9 @@ def otomatik_baslat_ayarla(ac: bool):
             py = Path(sys.executable)
             pyw = py.with_name("pythonw.exe")
             dosya.parent.mkdir(parents=True, exist_ok=True)
+            if getattr(sys, "frozen", False):
+                dosya.write_text(f'@echo off\r\nstart "" "{py}" --tepside\r\n', encoding="utf-8")
+                return
             dosya.write_text(f'@echo off\r\nstart "" "{pyw if pyw.exists() else py}" "{kok / "uygulama.py"}" --tepside\r\n', encoding="utf-8")
         elif dosya.exists():
             dosya.unlink()

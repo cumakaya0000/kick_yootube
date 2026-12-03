@@ -39,7 +39,7 @@ def cli_komut(*arg):
 def cli(*arg, zaman=30):
     """-> (kod, çıktı). İkili yoksa (127, '')."""
     try:
-        r = subprocess.run(cli_komut(*arg), capture_output=True, text=True, timeout=zaman,
+        r = subprocess.run(cli_komut(*arg), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=zaman,
                            env=_proxy_ortami(os.environ, ag.proxy_adresi()), **_bayrak())
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except subprocess.TimeoutExpired as e:

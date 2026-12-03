@@ -644,9 +644,9 @@ class TailscaleKarti(AyarBolumu):
         elif self._kuruyor or kur.get("calisiyor"):
             self.satirlar[0].ayarla("bekliyor", "1 · Tailscale indiriliyor ve kuruluyor…", kur.get("metin") or "Başlıyor…", "Küçük bir indirme; bilgisayarı kapatma.", yuzde=kur.get("yuzde") or 0)
         elif windows:
-            self.satirlar[0].ayarla("eksik", "1 · Tailscale kurucusunu indir", "Windows'ta resmi kurucu yönetici izni ister. Kurulunca bu ekrana dön.", "",
-                                    [("Kurucuyu aç", lambda: tarayici_ac(d.get("kurulum_baglantisi")), "birincil", "download"),
-                                     ("Kurdum, yeniden denetle", lambda: self.yenile(), "ikincil", "refresh-cw")])
+            self.satirlar[0].ayarla("eksik", "1 · Tailscale'i indir ve kur", "Resmi kurucu indirilir, doğrulanır ve kurulur. Windows bir kez izin sorar: 'Evet'e bas.", "",
+                                    [("İndir ve kur", self._kur, "birincil", "download"),
+                                     ("Elle kurdum, denetle", lambda: self.yenile(), "ikincil", "refresh-cw")])
         else:
             self.satirlar[0].ayarla("eksik", "1 · Tailscale'i indir ve kur", "Resmi paket indirilir, doğrulanır ve yalnız senin klasörüne kurulur (yönetici izni gerekmez).", "",
                                     [("İndir ve kur", self._kur, "birincil", "download")])

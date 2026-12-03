@@ -82,7 +82,7 @@ def _sure(yol):
     import subprocess
     try:
         return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(yol)],
-                                    capture_output=True, text=True, timeout=30).stdout)
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30).stdout)
     except Exception:
         return 0.0
 

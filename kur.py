@@ -58,8 +58,9 @@ def exec_tirnak(arg):
 
 def desktop_metni(tepside=False):
     s = (PAKET / "olay-ani.desktop.sablon").read_text(encoding="utf-8")
-    py = VENV_PY
-    exec_ = f"{exec_tirnak(py)} {exec_tirnak(PROJE / 'uygulama.py')}" + (f" {TEPSI_ARGUMANI}" if tepside else "")
+    baslatici = Path.home() / ".local" / "bin" / "olayani"
+    kurulu = not VENV_PY.exists() and (PROJE / "KURULU").exists() and baslatici.exists()       # kur.sh ile kurulmuş kopya
+    exec_ = (exec_tirnak(baslatici) if kurulu else f"{exec_tirnak(VENV_PY)} {exec_tirnak(PROJE / 'uygulama.py')}") + (f" {TEPSI_ARGUMANI}" if tepside else "")
     s = s.replace("Exec=@PYTHON@ @UYGULAMA@", "Exec=" + exec_).replace("@PROJE@", str(PROJE))
     if tepside:
         s += "X-GNOME-Autostart-enabled=true\nX-KDE-autostart-after=panel\n"

@@ -43,6 +43,11 @@ def font_kur(app=None):
     """Aile adlarını sistemden çözer (Inter -> Noto Sans, JetBrains Mono -> Noto Sans Mono)."""
     global SANS, MONO
     aileler = set(QFontDatabase.families())
+    if not {"Inter", "Noto Sans"} & aileler:          # Windows / Noto'suz Linux: programla gelen yazı tipi (her bilgisayarda aynı görünüm)
+        from pathlib import Path
+        for y in sorted((Path(__file__).resolve().parents[2] / "olayani" / "uretim" / "fontlar").glob("*.ttf")):
+            QFontDatabase.addApplicationFont(str(y))
+        aileler = set(QFontDatabase.families())
     SANS = next((a for a in ("Inter", "Noto Sans", "DejaVu Sans") if a in aileler), QFont().family())
     MONO = next((a for a in ("JetBrains Mono", "Noto Sans Mono", "DejaVu Sans Mono") if a in aileler), "monospace")
     if app is not None:

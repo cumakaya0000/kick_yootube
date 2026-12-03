@@ -47,6 +47,15 @@ def _pid_canli(pid) -> bool:
     try:
         pid = int(pid)
         if pid <= 0: return False
+        if os.name == "nt":                     # Windows'ta os.kill(pid, 0) süreci yoklamaz, Ctrl+C yollar: yalnız durum sorulur
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not h: return False
+            try:
+                k = ctypes.c_ulong()
+                return bool(ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(k))) and k.value == 259
+            finally:
+                ctypes.windll.kernel32.CloseHandle(h)
         os.kill(pid, 0)
         return True
     except PermissionError:
@@ -98,7 +107,7 @@ def python_komut(kod: str) -> tuple[str, list[str]]:
 def kapat_islemi(ebeveyn=None, ilerleme=None, bitti=None) -> QProcess:
     """`servis.tumunu_kapat(ilerleme)`'yi AYRI alt süreçte çalıştırır (arayüzü bloklamaz). ilerleme(metin), bitti(çıkış_kodu)."""
     pr = QProcess(ebeveyn); pr.setWorkingDirectory(str(KOK)); pr.setProcessChannelMode(QProcess.MergedChannels)
-    env = QProcessEnvironment.systemEnvironment(); env.insert("PYTHONPATH", str(KOK) + os.pathsep + env.value("PYTHONPATH", "")); pr.setProcessEnvironment(env)
+    env = QProcessEnvironment.systemEnvironment(); env.insert("PYTHONPATH", str(KOK) + os.pathsep + env.value("PYTHONPATH", "")); env.insert("PYTHONUTF8", "1"); pr.setProcessEnvironment(env)
 
     def oku():
         for s in bytes(pr.readAll()).decode(errors="ignore").splitlines():
