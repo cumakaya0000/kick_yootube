@@ -32,7 +32,7 @@ SS_KLASOR = Path(os.environ.get("OLAYANI_TEST_GORSEL") or tempfile.gettempdir())
 GURULTU = ("Populating font family aliases", "This plugin does not support propagateSizeHints",
            "This plugin does not support grabbing the keyboard", "QSystemTrayIcon::setVisible: No Icon set",
            "Could not load the Qt platform plugin", "QFontDatabase: Cannot find font directory", "systemTrayWindowChanged",
-           "Could not open media. FFmpeg error description: Invalid data found")   # şablondaki 1 KB sahte videolar gerçek oynatıcıya yüklenince
+           "pa_context_connect() failed", "Could not open media. FFmpeg error description: Invalid data found")   # şablondaki 1 KB sahte videolar gerçek oynatıcıya yüklenince
 
 _mesajlar = []
 _istisnalar = []
@@ -77,7 +77,7 @@ def qt_temiz_olmali(qt_gozcu):
     m0, i0 = len(_mesajlar), len(_istisnalar)
     yield
     import gc
-    if gc.get_count()[0] > 20000: gc.collect()
+    gc.collect()            # kapatılan pencerelerin belleği bir sonraki teste taşınmasın
     yeni_m, yeni_i = _mesajlar[m0:], _istisnalar[i0:]
     assert not yeni_i, f"yakalanmamış istisna: {yeni_i}"
     assert not yeni_m, f"Qt uyarısı: {yeni_m}"

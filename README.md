@@ -29,14 +29,9 @@ betik çalıştırman gereken TEK komutu yazar; onayın olmadan sudo çalıştı
 Kaynaktan (geliştirici): `python -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python kur.py`
 
 ## İlk ayarlar
-1. **Kick anahtarı:** kick.com/settings/developer'dan bir uygulama oluştur; Client ID ve Client Secret'ı uygulamadaki
-   kurulum sihirbazına gir (ya da `.env.example` dosyasını `.env` olarak kopyalayıp doldur). Anahtarlar koda/depoya yazılmaz.
-2. **Sabit adres (webhook):** Kick'in chat olaylarını yollayabilmesi için herkese açık bir HTTPS adres gerekir.
-   Uygulama Cloudflare Tunnel (ücretsiz, geçici adres) ya da Tailscale Funnel / kendi sabit adresin ile çalışır;
-   adresi Kick geliştirici panelindeki webhook alanına yapıştır.
-3. **Yayıncılar:** Ayarlar'dan ekle/çıkar (abonelik kendiliğinden güncellenir).
-4. **YouTube (isteğe bağlı):** Ayarlar > YouTube'dan Google hesabını bağla.
-5. İnternet zayıfsa Ayarlar > Ağ'dan proxy tanımlayabilirsin; indirme/tarama/önizleme sınırları isteğe bağlıdır.
+Program açılınca **kurulum sihirbazı** her şeyi yapar: eksik araçları (ffmpeg, Tailscale, cloudflared…) kendiliğinden kurar, sabit ve sınırsız
+webhook adresini açar, Kick geliştirici panelinde hangi düğmeye basıp ne yapıştıracağını adım adım anlatır, sonunda bağlantıyı kendisi dener.
+Dersin yazılı hali: [docs/KULLANIM.md](docs/KULLANIM.md). Sonradan değiştirmek için: Ayarlar → Kick / Bağlantı / Yayıncılar / YouTube.
 
 ## Sorun giderme
 - Uygulama açılmıyor: terminalde/PowerShell'de `olayani --duman` (Windows: `OlayAni.exe --duman`) bir tanı çıktısı verir; `--surum` sürümü gösterir.

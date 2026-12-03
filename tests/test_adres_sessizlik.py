@@ -224,10 +224,10 @@ def test_dinle_ikinci_kopya_reddedilir(dinle_mod, kok, monkeypatch):
 
 
 def test_baslat_kilidi_tutuluyorsa_reddeder(kok):
-    import fcntl
+    from olayani import sistem
     kok.dr.DURUM_KLASORU.mkdir(parents=True, exist_ok=True)
     with open(kok.dr.DURUM_KLASORU / "dinleyici_baslat.kilit", "a+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+        assert sistem.dosya_kilitle(f, bekle=False)
         with pytest.raises(kok.sv.DinleyiciHatasi, match="başlatılıyor"):
             kok.sv.baslat()
 

@@ -367,6 +367,9 @@ class Vekil:
     def _hata(self, c, kod):
         try:
             c.sendall(f"HTTP/1.1 {kod} x\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".encode())
+            c.shutdown(socket.SHUT_WR)
+            c.settimeout(0.5)
+            c.recv(4096)                  # okunmamış istek kalırsa Windows bağlantıyı RST ile kapatır, yanıt kaybolur
         except OSError:
             pass
         self._kapat(c)

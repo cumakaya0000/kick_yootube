@@ -36,6 +36,7 @@ def test_tekrar_kimlikleri_yeniden_baslatmada_korunur(kok, anahtarlar):
     assert b.istatistik["gecerli"] == 1
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_gorulen_idler_izin_ve_sinir(kok, anahtarlar):
     a = _alici(kok, anahtarlar, tekrar_hafiza=5)
     for i in range(12):
@@ -121,12 +122,14 @@ def test_chat_yeni_imlecte_yol_gecisi_yok_sayilir(kok):
 
 
 # ---------------------------------------------------------------- izinler
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_atomik_yaz_0600(kok):
     yol = kok.dr.DURUM_KLASORU / "x.json"
     kok.dr.atomik_yaz(yol, {"a": 1})
     assert _mod(yol) == 0o600 and json.loads(yol.read_text()) == {"a": 1}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_izin_duzelt(kok):
     iz = importlib.import_module("olayani.izin")
     r = kok.root
@@ -230,6 +233,7 @@ def test_webhook_post_yol_kontrolu(kok, anahtarlar, monkeypatch):
 
 
 # ---------------------------------------------------------------- izin.duzelt alt klasörler
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_izin_duzelt_chat_klip_output_alt_klasorleri(kok):
     iz = importlib.import_module("olayani.izin")
     r = kok.root

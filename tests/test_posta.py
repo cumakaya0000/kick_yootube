@@ -1,4 +1,5 @@
 """Sabit adres (posta kutusu): gecikmeli mesaj kabulü, istemci teslimi/onayı, Cloudflare kurulumu (taklit), sağlayıcı seçimi. Ağsız (yalnız 127.0.0.1)."""
+import os
 import base64
 import json
 import sys
@@ -54,7 +55,7 @@ class Yazici:
 def test_gecikmeli_mesaj_yalniz_yerel_parolayla(posta, ozel):
     from olayani import webhook as w
     anahtar = posta.i.yerel_anahtar()
-    assert oct(posta.i.YEREL_ANAHTAR.stat().st_mode)[-3:] == "600"
+    assert os.name == "nt" or oct(posta.i.YEREL_ANAHTAR.stat().st_mode)[-3:] == "600"
     y = Yazici()
     a = w.Alici(_pem(ozel), y, 0)
     a.isle(*_istek(ozel, "a1", 7200)[:2])                       # eski + parola yok → red

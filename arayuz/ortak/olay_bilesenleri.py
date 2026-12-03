@@ -1310,7 +1310,7 @@ class FiltreCubugu(QWidget):
         self.ara = QLineEdit()
         self.ara.setPlaceholderText("Ara (ör. oha)")
         self.ara.setToolTip("Mesajlarda ara (ör. oha)")
-        self.ara.setFixedSize(140, 40)
+        self.ara.setFixedSize(124, 40)
         self.ara.addAction(ikon("search", 16, T.YAZI3), QLineEdit.LeadingPosition)
         self.ara.setClearButtonEnabled(True)
         self.ara.setAccessibleName("Mesajlarda ara")

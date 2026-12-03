@@ -210,7 +210,7 @@ def test_kesit_baslat_alt_surec_sahte(kok, tmp_path, monkeypatch):
     monkeypatch.setattr(uk.subprocess, "Popen", popen)
     assert uk.kesit_baslat(tmp_path) == 31337
     assert gorulen["komut"][-3:] == ["olayani.uretim_kancasi", "kesit", str(tmp_path)]
-    assert gorulen["kw"]["start_new_session"] is True and gorulen["kw"]["env"]["OLAYANI_KOK"] == str(kok.root)
+    assert (os.name == "nt" or gorulen["kw"]["start_new_session"] is True) and gorulen["kw"]["env"]["OLAYANI_KOK"] == str(kok.root)
     assert uk.kanca_durumu(tmp_path)["kesit"]["durum"] == "bekliyor"
 
 

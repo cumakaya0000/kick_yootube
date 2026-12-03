@@ -152,6 +152,8 @@ def test_baslat_popen_oserror(kok, monkeypatch):
 @pytest.fixture
 def kill(monkeypatch, kok):
     """os.kill'i SAHTE ile değiştirir: hiçbir sinyal gerçekten gitmez."""
+    if os.name == "nt":
+        pytest.skip("POSIX sinyali; Windows'ta taskkill kullanılır")
     kayit = []
 
     def sahte(pid, sig):

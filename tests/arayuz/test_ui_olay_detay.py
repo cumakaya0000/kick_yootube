@@ -69,7 +69,7 @@ def test_en_cok_yazilanlar_emote_hapi(detay):
             assert not HAM_EMOTE.search(l.text()), f"ham emote metni görünüyor: {l.text()!r}"
     # ilk grup bir emote: pill olarak (kısa, 20 px yüksek etiket) görünmeli
     pill = [l for l in satirlar[0].findChildren(QLabel) if l.height() == 20 and l.text() and not l.text().startswith(("×", "#"))]
-    assert pill, "emote hapı (20 px pill) yok"
+    assert pill, ("emote hapı (20 px pill) yok", [(l.text(), l.height()) for l in satirlar[0].findChildren(QLabel)])
     assert not any(l.text().startswith("[") for l in pill)
 
 

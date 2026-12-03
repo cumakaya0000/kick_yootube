@@ -2,7 +2,8 @@
 # Olay Anı — Linux tek komut kurulum (sudo YOK, her şey kullanıcı klasörüne).
 #
 #   curl -fsSL https://raw.githubusercontent.com/cumakaya0000/kick_yootube/main/paket/linux/kur.sh | bash
-#   bash kur.sh [--otomatik-baslat] [--cuda] [--modeller]
+#   bash kur.sh [--otomatik-baslat] [--cuda] [--modeller] [--acma]
+#     --acma: kurulum bitince programı açma
 #     --modeller: yapay zekâ modellerini de indirir (~5 GB, kaldığı yerden sürer). Yarıda kalırsa komutu aynen tekrar çalıştır.
 #   bash kur.sh --kaldir [--veriyi-de-sil]        (kurulumdan sonra: olayani-kaldir [--veriyi-de-sil])
 #
@@ -138,8 +139,8 @@ kaynagi_hazirla() {   # TMP/kaynak altına kod ağacını koyar
 }
 
 kur() {
-  local oto=0 cuda=0 modeller=0
-  for a in "$@"; do case "$a" in --otomatik-baslat) oto=1 ;; --cuda) cuda=1 ;; --modeller) modeller=1 ;; esac; done
+  local oto=0 cuda=0 modeller=0 ac=1
+  for a in "$@"; do case "$a" in --otomatik-baslat) oto=1 ;; --cuda) cuda=1 ;; --modeller) modeller=1 ;; --acma) ac=0 ;; esac; done
   guvenli_kok
   [ "$(id -u)" -ne 0 ] || hata "root olarak çalıştırma; normal kullanıcıyla çalıştır (sudo gerekmez)."
   mkdir -p "$KOK" "$BIN" "$UYG" "$KOK/veri" "$KOK/araclar"
@@ -209,6 +210,10 @@ EOF
   fi
   bilgi "Bitti. Uygulama menüsünde 'Olay Anı' diye aranabilir, ya da terminalde: olayani"
   bilgi "Kaldırmak için: olayani-kaldir   (verini silmek için: olayani-kaldir --veriyi-de-sil)"
+  if [ "$ac" = 1 ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; }; then
+    bilgi "Program açılıyor; kurulum sihirbazı gerisini anlatır."
+    nohup "$BIN/olayani" >/dev/null 2>&1 &
+  fi
 }
 
 main() {

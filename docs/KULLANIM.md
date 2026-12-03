@@ -3,22 +3,34 @@
 Bu uygulama Kick yayıncılarının chat'ini dinler, chat aniden hızlanınca bunu "an" (olay) olarak kaydeder ve
 Shorts için malzeme hazırlar. Son seçimi her zaman sen yaparsın; YouTube'a hiçbir şey otomatik yüklenmez.
 
-## 1. Açma
-- Uygulama menüsünde veya masaüstünde **Olay Anı** simgesine tıkla.
-- Uygulama zaten açıksa ikinci kez açılmaz, mevcut pencere öne gelir.
-- Telefonun internet paylaşımı (hotspot) ve telefondaki proxy uygulaması (port 1080) açık olmalı.
+## 1. Kurulum (bir kez)
+- **Windows:** GitHub'daki Sürümler (Releases) sayfasından `OlayAni-Kurulum-….exe`'yi indir, çift tıkla, **İleri**'ye bas. "Tanınmayan uygulama"
+  derse **Ek bilgi → Yine de çalıştır** (imza sertifikası ücretli olduğu için çıkar).
+- **Linux:** terminale tek satır: `curl -fsSL https://raw.githubusercontent.com/cumakaya0000/kick_yootube/main/paket/linux/kur.sh | bash`
+- Program açılınca **kurulum sihirbazı** gelir (sonra: Ayarlar → Başlangıç → "Sihirbazı yeniden aç"):
+  1. **Otomatik kurulum:** eksik her şey kendiliğinden iner ve kurulur; sen bir şey yapmazsın. Modeller (~5 GB) arka planda iner, istersen kapat.
+  2. **Sabit adres:** "Giriş yap" → tarayıcıda Google/Microsoft/GitHub ile gir → "Funnel'ı aç" → açılan sayfada **Enable**. Üçüncü satır yeşil olunca İleri.
+  3. **Kick dersi:** Kick'te basacağın düğmeler ve yapıştıracağın yazılar tek tek, kopyala düğmeleriyle. Bunu yalnız bir kez yaparsın.
+  4. **YouTube:** isteğe bağlı, atlayabilirsin.
+  5. **Bitti:** program dinleyiciyi başlatır, adresi dışarıdan dener, ilk mesajı bekler.
 
-## 2. Dinlemeyi başlatma
-1. Sol alttaki **Dinlemeyi başlat**'a bas.
-2. Uygulama önce tüneli (internete açılan geçici adres) açar, sonra Kick'e abone olur.
-3. Ekranın üstünde **kırmızı bant** çıkarsa: tünel adresi değişmiş demektir.
-   - Bandaki **Kopyala** ile adresi kopyala → **Kick ayarlarını aç** → Kick geliştirici sayfasında
-     Webhook URL alanına yapıştır, kaydet → uygulamada **Güncelledim**'e bas.
-   - Bunu yapmazsan chat mesajı gelmez.
-4. Durdurmak için aynı yerde **Dinlemeyi durdur**.
+### Kick dersi (aynısı programda da var)
+1. Kick'e gir; hesap ayarlarından **iki adımlı doğrulamayı (2FA)** aç. Kapalıyken geliştirici bölümü görünmez.
+2. **Settings → Developer** (https://kick.com/settings/developer).
+3. **Create new**'e bas. Daha önce uygulama açtıysan yanındaki **Edit**'e bas.
+4. Ad: `Olay Ani Kesit` (istediğin ad olur).
+5. **Redirect URL:** `http://localhost:8765/kick/geri` (aynen).
+6. İzinler (scopes): `user:read`, `channel:read`, `events:subscribe`.
+7. **Enable Webhooks** düğmesini aç (**On**).
+8. **Webhook URL:** programdaki sabit adresin (Kopyala düğmesiyle). Bir daha değişmez.
+9. Kaydet.
+10. **Client ID** ve **Client Secret**'ı programa yapıştır → **Kaydet ve doğrula**. Secret şifredir, kimseyle paylaşma.
 
-> Tünel ücretsiz ve geçicidir. Uzun süre (yaklaşık 45 dk) kapalı kalırsa Cloudflare onu siler ve adres değişir.
-> Bu yüzden tünel dinleyiciden bağımsız açık tutulur. Adres değişirse kırmızı bant kapanmaz, güncellemen gerekir.
+Kick düğme adlarını bazen değiştirir; en yakın adı seç.
+
+## 2. Açma, kapama
+- Simgeye tıkla; program açılınca chat dinleme kendiliğinden başlar, bağlantı koparsa kendisi düzeltir.
+- Pencereyi kapatınca sağ alttaki tepside kalır ve dinlemeye devam eder (bellek boşalır). Tepside **Tamamen kapat** her şeyi durdurur.
 
 ## 3. Ekranlar
 - **Ana Ekran:** her yayıncı için bir kart — canlı mı, chat hızı grafiği, bugünkü mesaj ve an sayısı.

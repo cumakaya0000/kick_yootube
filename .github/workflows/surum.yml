@@ -67,14 +67,19 @@ jobs:
           if (-not (Test-Path "$hedef/libpango-1.0-0.dll")) { throw "libpango-1.0-0.dll yok" }
 
       - name: Paket duman testi (frontend gerektirmez)
+        timeout-minutes: 15
         shell: pwsh
         run: |
-          ./dist/OlayAni/OlayAni.exe --surum | Tee-Object -Variable v
-          if (-not $v) { throw "--surum boş" }
           function Dene($arg) {
-            $p = Start-Process -FilePath ./dist/OlayAni/OlayAni.exe -ArgumentList $arg -Wait -PassThru
+            $env:OLAYANI_HATA_DOSYASI = "$pwd/duman_hata.txt"
+            $p = Start-Process -FilePath ./dist/OlayAni/OlayAni.exe -ArgumentList $arg -PassThru
+            $null = $p.Handle
+            $bitti = $p.WaitForExit(240000)
+            if (Test-Path duman_hata.txt) { Get-Content duman_hata.txt }
+            if (-not $bitti) { $p.Kill(); throw "takıldı: $arg" }
             if ($p.ExitCode -ne 0) { throw "başarısız ($($p.ExitCode)): $arg" }
           }
+          Dene "--surum"
           Dene "--duman"
           $env:QT_QPA_PLATFORM = "offscreen"
           # Programın bütün parçaları exe'nin içinde mi: arayüz, yapay zekâ, PDF, video

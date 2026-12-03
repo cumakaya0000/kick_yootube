@@ -230,7 +230,12 @@ def bellek_bekcisi(mb: int, ne_yap, aralik: float = 2.0):
 
 
 def alt_surecler(pid: int) -> list[int]:
-    """Doğrudan alt süreçlerin pid'leri (Linux)."""
+    """Doğrudan alt süreçlerin pid'leri (Linux /proc, Windows psutil)."""
+    if not LINUX:
+        try:
+            return [c.pid for c in _psutil().Process(pid).children()]
+        except Exception:       # noqa
+            return []
     try:
         return [int(x) for t in os.listdir(f"/proc/{pid}/task") for x in
                 Path(f"/proc/{pid}/task/{t}/children").read_text().split()]
@@ -317,13 +322,17 @@ def surec_sonlandir(pid: int, zorla: bool = False) -> bool:
         return False
 
 
+_KILIT_YERI = 0x3FFFFFFF
+
+
 def dosya_kilitle(f, bekle: bool = True) -> bool:
     """Açık dosya nesnesine tüm süreçler arası dışlayıcı kilit (Linux fcntl.flock, Windows msvcrt.locking). bekle=False: alınamazsa False."""
     try:
         if WINDOWS:
             import msvcrt
-            f.seek(0)
+            f.seek(_KILIT_YERI)                # dosyanın çok ötesi: Windows kilitli baytı başkasına okutmaz, içerik (pid) okunabilir kalsın
             msvcrt.locking(f.fileno(), msvcrt.LK_LOCK if bekle else msvcrt.LK_NBLCK, 1)
+            f.seek(0)
         else:
             import fcntl
             fcntl.flock(f, fcntl.LOCK_EX | (0 if bekle else fcntl.LOCK_NB))
@@ -336,7 +345,7 @@ def dosya_kilidi_birak(f) -> None:
     try:
         if WINDOWS:
             import msvcrt
-            f.seek(0)
+            f.seek(_KILIT_YERI)
             msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl

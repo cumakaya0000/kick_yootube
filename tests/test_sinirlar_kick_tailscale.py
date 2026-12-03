@@ -100,7 +100,7 @@ def test_anahtar_kaydet_izin_ve_koruma(kok, monkeypatch):
     assert sk.kick_anahtar_kaydet("yenicid123", "yenisecret1")["ok"]
     t = (tmp / ".env").read_text()
     assert "DIGER=1" in t and "KICK_CLIENT_ID=yenicid123" in t and "KICK_CLIENT_SECRET=yenisecret1" in t and "eski" not in t
-    assert (os.stat(tmp / ".env").st_mode & 0o777) == 0o600
+    assert os.name == "nt" or (os.stat(tmp / ".env").st_mode & 0o777) == 0o600
     monkeypatch.setattr(servis, "kick_anahtar_dogrula", lambda i, s: {"ok": False, "neden": "red"})
     assert not sk.kick_anahtar_kaydet("baskacid123", "baskasecret")["ok"] and "baskacid123" not in (tmp / ".env").read_text()
 

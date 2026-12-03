@@ -16,7 +16,7 @@ def _ad(kok):
 
 def _calistir(kok, kod):
     env = dict(os.environ, OLAYANI_KOK=str(kok), QT_QPA_PLATFORM="offscreen", OLAYANI_TAKLIT="1", PYTHONPATH=str(KOK))
-    return subprocess.Popen([sys.executable, "-I", "-c", kod], cwd=str(kok), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    return subprocess.Popen([sys.executable, "-I", "-X", "utf8", "-c", kod], cwd=str(kok), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
 
 
 KOD = ("import sys; sys.path.insert(0, %r); from arayuz import giris; r = giris.main(['x'], test=True); "

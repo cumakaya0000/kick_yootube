@@ -6,6 +6,8 @@ import subprocess
 import sys
 import time
 
+PROJE = __import__('pathlib').Path(__file__).resolve().parents[1]
+
 import pytest
 
 BASE = "https://sahte-adres-1.example"
@@ -292,7 +294,7 @@ def test_kilit_olu_pid_dosyasi_temizlenir(kok, tmp_path):
 def test_kilit_baska_surec_tutarken_reddeder_oluince_alir(kok, tmp_path):
     kl = importlib.import_module("olayani.kilit")
     yol = tmp_path / "s.kilit"
-    kod = ("import fcntl,sys,time\nf=open(sys.argv[1],'a+');fcntl.flock(f,fcntl.LOCK_EX);print('hazir',flush=True);time.sleep(60)")
+    kod = (f"import sys;sys.path.insert(0,{str(PROJE)!r})\nimport time\nfrom olayani import sistem\nf=open(sys.argv[1],'a+');sistem.dosya_kilitle(f);print('hazir',flush=True);time.sleep(60)")
     p = subprocess.Popen([sys.executable, "-I", "-c", kod, str(yol)], stdout=subprocess.PIPE, text=True)
     try:
         assert p.stdout.readline().strip() == "hazir"
@@ -334,7 +336,7 @@ def test_kilit_baska_kokun_kilidi_karismaz(tmp_path, monkeypatch):
 
 def _kilitli_surec(yol, *argumanlar):
     """Kilidi tutan ve komut satırında verilen argümanları taşıyan sahte süreç (gerçek tutucu/cloudflared değil)."""
-    kod = ("import fcntl,sys,os,time\nf=open(sys.argv[1],'a+');fcntl.flock(f,fcntl.LOCK_EX);f.seek(0);f.truncate();"
+    kod = (f"import sys;sys.path.insert(0,{str(PROJE)!r})\nimport os,time\nfrom olayani import sistem\nf=open(sys.argv[1],'a+');sistem.dosya_kilitle(f);f.seek(0);f.truncate();"
            "f.write(str(os.getpid()));f.flush();print('hazir',flush=True);time.sleep(60)")
     p = subprocess.Popen([sys.executable, "-I", "-c", kod, str(yol), *argumanlar], stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline().strip() == "hazir"

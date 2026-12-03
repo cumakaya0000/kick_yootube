@@ -75,5 +75,27 @@ def main():
     return arayuz_main()
 
 
+def _hata_yaz():
+    """Donmuş exe'de yakalanmamış hata pencere açıp süreci bekletmesin: dosyaya yazılır."""
+    import time
+    import traceback
+    try:
+        hedef = os.environ.get("OLAYANI_HATA_DOSYASI")
+        if not hedef:
+            from olayani import sistem as P
+            hedef = P.klasor_hazirla(P.log_klasoru()) / "baslatma_hatasi.log"
+        with open(hedef, "a", encoding="utf-8") as f:
+            f.write(f"===== {time.strftime('%F %T')} {sys.argv[:3]}\n{traceback.format_exc()}\n")
+    except Exception:                                       # noqa
+        pass
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        kod = main()
+    except SystemExit:
+        raise
+    except BaseException:                                   # noqa
+        _hata_yaz()
+        kod = 1
+    sys.exit(kod)

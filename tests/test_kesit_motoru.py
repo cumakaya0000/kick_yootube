@@ -1,4 +1,5 @@
 """Otomatik kesit motoru (olayani/kesit/*): ağ taklit; gerçek ağ, 8787, data/durum, gerçek output/ yok."""
+import os
 import importlib
 import json
 import time
@@ -903,6 +904,7 @@ class _SahtePopen:
         return "", "HTTP Error 403"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_subprocess_liste_ve_shell_yok(ks, monkeypatch, tmp_path):
     _SahtePopen.kayit, _SahtePopen.zaman_asimi = [], False
     monkeypatch.setattr("olayani.kesit.kaynak.subprocess.Popen", _SahtePopen)
@@ -916,6 +918,7 @@ def test_subprocess_liste_ve_shell_yok(ks, monkeypatch, tmp_path):
         assert all(isinstance(x, str) for x in kmt)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_zaman_asiminda_surec_grubu_oldurulur(ks, monkeypatch):
     import signal
     _SahtePopen.kayit, _SahtePopen.zaman_asimi = [], True

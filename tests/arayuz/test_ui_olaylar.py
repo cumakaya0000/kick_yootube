@@ -165,7 +165,7 @@ def test_klasoru_ac_servisi_cagirir(sayfa, servis_sahte):
     ol = s.gorunen[0]; servis_sahte.cagrilar.clear()
     s._klasor(ol)
     q.waitUntil(lambda: any(c[0] == "klasoru_ac" for c in servis_sahte.cagrilar), timeout=6000)
-    assert str(ol.klasor_yolu) in str(servis_sahte.cagrilar[-1][1])
+    assert str(ol.klasor_yolu) in [str(x) for x in servis_sahte.cagrilar[-1][1]]
 
 
 def test_uzun_sahte_sebep_kesilmeden_kaydedilir(sayfa, modal_sahte, gercek_kok):

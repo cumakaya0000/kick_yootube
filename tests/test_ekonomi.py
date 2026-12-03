@@ -88,6 +88,7 @@ def test_mpv_hwdec(oz, kok):
 
 
 # ------------------------------------------------------------------ öncelik
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_oncelik_onek_ve_surec_dusur(kok):
     ar = importlib.import_module("olayani.medya.arac")
     onc = importlib.import_module("olayani.oncelik")
@@ -106,6 +107,7 @@ def test_oncelik_onek_ve_surec_dusur(kok):
     assert "x" not in ar.oncelik_oneki()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_oncelik_araclar_yoksa_atlanir(kok, monkeypatch):
     ar = importlib.import_module("olayani.medya.arac")
     monkeypatch.setattr(ar.shutil, "which", lambda a: None)
@@ -117,6 +119,7 @@ def test_oncelik_araclar_yoksa_atlanir(kok, monkeypatch):
     ar._ONCE = None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_surec_dusur_alt_surecte(kok):
     """os.nice gerçek sürecimizi değiştirmesin diye ayrı alt süreçte denenir."""
     import subprocess
@@ -156,6 +159,7 @@ def test_calistir_normal_surec_oldurulmez(kok):
     assert r.returncode == 0 and r.bellek is False and "merhaba" in r.stdout
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX'e özgü")
 def test_ffmpeg_calistir_bellek_hatasi(kok, monkeypatch):
     ar = importlib.import_module("olayani.medya.arac")
     monkeypatch.setattr(ar, "RSS_LIMIT_MB", 60)

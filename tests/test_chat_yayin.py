@@ -253,7 +253,7 @@ def test_isle_alanlar(kok, yb):
     assert r["dil"] == "tr" and r["abone_sayisi"] == 9 and r["izleyici_tepe"] == 123
     assert r["yayin_baslangic"] == pytest.approx(1768042800.0)       # 2026-01-10T11:00:00Z
     assert r["thumbnail_url"] == "https://images.kick.com/a.jpg" and r["thumb_etag"] == "e1"
-    assert r["thumbnail_yol"].endswith("thumb/tstyay.jpg") and Image.open(r["thumbnail_yol"]).format == "JPEG"
+    assert r["thumbnail_yol"].replace("\\", "/").endswith("thumb/tstyay.jpg") and Image.open(r["thumbnail_yol"]).format == "JPEG"
     veri, yas = yb.oku()
     assert veri["tstyay"]["canli"] is True and yas < 5
     sv = kok.sv.yayin_bilgisi_oku()["tstyay"]
