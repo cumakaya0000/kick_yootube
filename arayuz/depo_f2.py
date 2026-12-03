@@ -43,12 +43,13 @@ class _Dagitici(QObject):
             pass
 
 
-_dagitici_nesnesi: _Dagitici = _Dagitici()
+_dagitici_nesnesi: _Dagitici | None = None
 
 
 def _dagitici():
-    """Ana thread'de yaşayan dağıtıcı; modül içe aktarılırken (ana thread) oluşturulur. Tembel oluşturma,
-    ilk çağrı işçi thread'den gelirse QObject'i yanlış thread'e bağlıyordu."""
+    global _dagitici_nesnesi
+    if _dagitici_nesnesi is None:
+        _dagitici_nesnesi = _Dagitici()
     return _dagitici_nesnesi
 
 
@@ -99,6 +100,18 @@ def olaylari_yukle(gunler: list[str]) -> list:
         sonuc.extend(sv.olaylari_getir(g))
     sonuc.sort(key=lambda o: o.an, reverse=True)
     return sonuc
+
+
+def degerleri_yukle(gunler: list[str]) -> dict:
+    """v3: olay_id -> {video_puani, videoluk, gerekce, saniye, degerlendirildi} (servis.olaylari_puana_gore; iş parçacığında)."""
+    cik = {}
+    for g in gunler:
+        try:
+            for d in sv.olaylari_puana_gore(g):
+                cik[d["olay"].olay_id] = {k: v for k, v in d.items() if k != "olay"}
+        except Exception:       # noqa
+            continue
+    return cik
 
 
 def olay_ozet_dosyalar(olay) -> dict:
@@ -277,17 +290,10 @@ def klasoru_ac(olay_veya_yol):
 
 
 def dosya_ac(yol):
-    """Dosya/klasörü sistemin varsayılan uygulamasıyla açar (QDesktopServices yerine saf Python; thread güvenli)."""
-    yol = str(yol)
+    """Dosya/klasörü sistemin varsayılan uygulamasıyla açar (platforma özgü kısım olayani.sistem'de)."""
     try:
-        if sys.platform.startswith("linux"):
-            subprocess.Popen(["xdg-open", yol], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", yol])
-        else:
-            os.startfile(yol)       # type: ignore[attr-defined]
-        return True
+        from olayani import sistem
+        return bool(sistem.klasoru_ac(str(yol)))
     except Exception:       # noqa
         return False
 
@@ -303,6 +309,11 @@ def toplam_boyut_metni(bayt: int) -> str:
 # --------------------------------------------------------------------------- durum / bant / bildirim
 def durum():
     return sv.durum_oku()
+
+
+def baglanti_durumu() -> dict:
+    """v3: sağlayıcı, tam webhook adresi, sabit mi, panelde_guncelle, uyarı (hızlı, ağ yok)."""
+    return sv.baglanti_durumu()
 
 
 def adres_durumu():
@@ -402,9 +413,10 @@ def varsayilan_indirme_klasorleri() -> list[Path]:
         return [p for p in (Path.home() / "Downloads", Path.home() / "İndirilenler") if p.is_dir()]
 
 
-# --- oturum açılışında başlatma (kur.py'nin yazdığı dosyanın aynısı; sudo yok; kur.py ÇALIŞTIRILMAZ)
+# --- oturum açılışında başlatma: Linux ~/.config/autostart/olay-ani.desktop (kur.py ile aynı içerik, kur.py ÇALIŞTIRILMAZ),
+#     Windows Başlangıç klasörüne olay-ani.cmd; macOS desteklenmez.
 def otomatik_baslat_destekli() -> bool:
-    return sys.platform.startswith("linux")
+    return sys.platform.startswith("linux") or sys.platform == "win32"
 
 
 def _kur():
@@ -415,15 +427,33 @@ def _kur():
     return kur
 
 
+def _win_baslangic_dosyasi() -> Path:
+    ap = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    return Path(ap) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "olay-ani.cmd"
+
+
 def otomatik_baslat_acik() -> bool:
     try:
+        if sys.platform == "win32":
+            return _win_baslangic_dosyasi().exists()
         return _kur().OTOMATIK.exists()
     except Exception:       # noqa
         return False
 
 
 def otomatik_baslat_ayarla(ac: bool):
-    """~/.config/autostart/olay-ani.desktop yazar/siler (kur.py --otomatik-baslat ile aynı içerik)."""
+    """Oturum açılışında tepside başlatmayı açar/kapatır."""
+    if sys.platform == "win32":
+        dosya = _win_baslangic_dosyasi()
+        if ac:
+            kok = Path(__file__).resolve().parent.parent
+            py = Path(sys.executable)
+            pyw = py.with_name("pythonw.exe")
+            dosya.parent.mkdir(parents=True, exist_ok=True)
+            dosya.write_text(f'@echo off\r\nstart "" "{pyw if pyw.exists() else py}" "{kok / "uygulama.py"}" --tepside\r\n', encoding="utf-8")
+        elif dosya.exists():
+            dosya.unlink()
+        return
     kur = _kur()
     if ac:
         kur.yaz(kur.OTOMATIK, kur.desktop_metni(tepside=True))

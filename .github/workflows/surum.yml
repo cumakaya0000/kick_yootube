@@ -1,0 +1,138 @@
+name: surum
+
+# v* etiketi (ör. v0.1.0) itilince: Windows kurulum.exe (PyInstaller + Inno Setup) ve Linux tar.gz (+ kur.sh) derlenir,
+# artefakt olarak yüklenir ve GitHub sürümüne eklenir. Gizli bilgi kullanılmaz (yalnız otomatik GITHUB_TOKEN).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      surum:
+        description: "Sürüm numarası (etiketsiz elle çalıştırma için, ör. 0.0.1)"
+        required: false
+        default: "0.0.0"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      OLAYANI_SURUM: ${{ github.ref_type == 'tag' && github.ref_name || inputs.surum }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Sürüm numarası
+        shell: pwsh
+        run: |
+          $s = "$env:OLAYANI_SURUM".TrimStart("v")
+          Set-Content -Path paket/SURUM -Value $s -NoNewline
+          "OLAYANI_SURUM=$s" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Bağımlılıklar + PyInstaller
+        run: |
+          uv venv .venv
+          uv pip install --python .venv --requirements requirements.txt --requirements requirements-paket.txt
+
+      - name: Paketle (PyInstaller onedir)
+        run: ./.venv/Scripts/python -m PyInstaller --noconfirm --clean paket/windows/olayani.spec
+
+      - name: Harici araçlar (ffmpeg, yt-dlp, libmpv)
+        shell: pwsh
+        run: ./paket/windows/araclari_indir.ps1 -Hedef dist/OlayAni/araclar
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: GTK/Pango (WeasyPrint PDF için; MSYS2'den DLL'ler)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-pango
+          release: false
+
+      - name: GTK DLL'lerini pakete kopyala
+        shell: pwsh
+        run: |
+          $hedef = "dist/OlayAni/araclar/gtk"
+          New-Item -ItemType Directory -Force -Path $hedef | Out-Null
+          Copy-Item "C:\msys64\mingw64\bin\*.dll" $hedef -Force
+          if (-not (Test-Path "$hedef/libpango-1.0-0.dll")) { throw "libpango-1.0-0.dll yok" }
+
+      - name: Paket duman testi (frontend gerektirmez)
+        shell: pwsh
+        run: |
+          ./dist/OlayAni/OlayAni.exe --surum | Tee-Object -Variable v
+          if (-not $v) { throw "--surum boş" }
+          ./dist/OlayAni/OlayAni.exe --duman
+          if ($LASTEXITCODE -ne 0) { throw "--duman başarısız" }
+
+      - name: Inno Setup kur ve derle
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) { choco install innosetup --no-progress -y }
+          $yol = if ($iscc) { $iscc.Source } else { "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $yol paket\windows\olayani.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC başarısız" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-kurulum
+          path: dist/kurulum/OlayAni-Kurulum-*.exe
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      SURUM_ETIKETI: ${{ github.ref_type == 'tag' && github.ref_name || inputs.surum }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: tar.gz derle
+        run: |
+          S="${SURUM_ETIKETI#v}"
+          echo "$S" > paket/SURUM
+          mkdir -p dist
+          git ls-files -z | grep -zv '^\(\.github/\|\.claude/\|docs/\|tests/\|referans/\|config\.yaml$\)' \
+            | tar --null -T - --transform "s,^,olayani-$S/," -czf "dist/olayani-linux-$S.tar.gz" paket/SURUM
+          cp paket/linux/kur.sh dist/kur.sh
+          tar -tzf "dist/olayani-linux-$S.tar.gz" | head -5
+
+      - name: kur.sh sözdizimi + shellcheck
+        run: |
+          bash -n paket/linux/kur.sh
+          shellcheck -S warning paket/linux/kur.sh || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-paket
+          path: |
+            dist/olayani-linux-*.tar.gz
+            dist/kur.sh
+          if-no-files-found: error
+
+  yayinla:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artefakt
+          merge-multiple: true
+      - name: SHA256 listesi
+        run: cd artefakt && sha256sum * > SHA256SUMS.txt
+      - name: GitHub sürümü oluştur
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" artefakt/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

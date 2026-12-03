@@ -14,11 +14,14 @@ from collections import deque
 from pathlib import Path
 
 from .. import durum as dr
+from .. import olaylar
 from .. import oncelik
+from .. import sistem
 from ..kick_api import KOD, KOK
 from . import ayar as ayarlar
 from . import kaynak as kn
 from . import ortak as o
+from .. import sinirlar
 
 log = o.log
 SIRA = ["vod", "vod", "ytdlp", "canli", "ytdlp"]     # deneme sırasına göre kaynak (canlı yalnız yayın sürüyorsa)
@@ -27,6 +30,12 @@ ENGEL_BEKLEME_SN = 1800
 VOD_BEKLE_SN = 600
 VOD_BEKLE_MAX_SN = 86400
 KLIP_ARALIK_SN = 300
+MEDYA_MIN_BOS_MB = 2500         # medya işi (en çok ~1,5 GB) ancak bu kadar boş bellek varken başlar
+MEDYA_BEKLE_SN = 2 * 3600
+DENEME_CARPANI = 3            # saatlik toplam deneme tavanı = saatlik_sinir x 3 (0 baytlık denemeler için)
+VOD_CANLI_BEKLE_SN = 240      # yayın sürerken VOD henüz yoksa: 4 dk'da bir
+VOD_CANLI_MAX_SN = 3600       # ...en çok 1 saat
+GEC_BASLAMA_SN = 20           # VOD ilk segmenti olaydan en çok bu kadar sonra başlıyorsa eldekiyle kes
 KLIP_PENCERE_SN = 900
 MIN_BOS_BAYT = 2 * 1024 ** 3
 PENCERE_ANAHTAR = ("on_pay_sn", "son_pay_sn", "min_sure_sn", "max_sure_sn", "genis_on_sn", "genis_son_sn")
@@ -69,8 +78,7 @@ class Motor:
     # ------------------------------------------------------------------ kalıcılık
     def _yukle(self):
         d = o.json_oku(o.KUYRUK, {}) or {}
-        self.isler = [j for j in d.get("isler", []) if isinstance(j, dict) and o.yol_icinde(j.get("klasor", ""), o.CIKTI)
-                      and not self.silindi_mi(j)]
+        self.isler = [j for j in d.get("isler", []) if isinstance(j, dict) and o.yol_icinde(j.get("klasor", ""), o.CIKTI)]
         m = d.get("motor") or {}
         self.ardisik_engel = int(m.get("ardisik_engel") or 0)
         self.engel_bitis = float(m.get("engel_bitis") or 0)
@@ -86,25 +94,32 @@ class Motor:
         for j in self.isler:      # yarım kalan iş yeniden kuyruğa
             j["aktif"] = False
 
-    @staticmethod
-    def silindi_mi(j):
-        try:
-            yol = o.KOK / "data" / "silinen_olaylar.jsonl"
-            return any((lambda x: x.get("tarih") == j.get("tarih") and int(x.get("no", -1)) == int(j.get("no", -2)))(json.loads(s))
-                       for s in yol.read_text(encoding="utf-8").splitlines() if s.strip())
-        except (OSError, ValueError, TypeError):
-            return False
-
     def kaydet(self):
         with self.k:
             o.yaz(o.KUYRUK, {"isler": self.isler, "motor": {
                 "ardisik_engel": self.ardisik_engel, "engel_bitis": self.engel_bitis, "duraklatildi": self.duraklatildi}})
 
     # ------------------------------------------------------------------ kesit_durumu.json
+    def yer_guncelle(self, j):
+        """Olay klasörü (puanı yükselip) yeniden adlandırıldıysa işi yeni adına taşır. -> Path"""
+        yeni = str(olaylar.guncel_klasor(j["klasor"]))
+        if yeni != j["klasor"]:
+            with self.k:
+                eski = j["klasor"]
+                log.info("%s: klasör yeniden adlandırılmış, %s", j["id"], Path(yeni).name)
+                if eski in self.durumlar:
+                    self.durumlar[yeni] = self.durumlar.pop(eski)
+                if self.aktif.get("klasor") == eski:
+                    self.aktif["klasor"] = yeni
+                j["klasor"] = yeni
+        return Path(yeni)
+
     def durum_yaz(self, j, zorla=True, **alan):
         if j["tur"] != "kesit":
             return
-        kl = Path(j["klasor"])
+        kl = self.yer_guncelle(j)
+        if not kl.is_dir():         # silinmiş klasörü boş olarak yeniden oluşturma
+            return
         with self.k:
             d = self.durumlar.get(j["klasor"])
             if d is None:
@@ -131,7 +146,7 @@ class Motor:
 
     def meta_ozet(self, j, d):
         try:
-            yol = Path(j["klasor"]) / "meta.json"
+            yol = self.yer_guncelle(j) / "meta.json"
             m = o.json_oku(yol, {}) or {}
             m["kesit"] = {k: d.get(k) for k in ("durum", "kaynak", "kalite", "alt_kalite", "kismi", "deneme", "hata",
                                                  "pencere", "pencere_sonuc", "gercek_baslangic_ofseti", "dosyalar", "guncelleme")}
@@ -168,12 +183,49 @@ class Motor:
         gun = time.strftime("%Y-%m-%d")
         return sum(int(g.get("bayt") or 0) for g in self.gecmis if time.strftime("%Y-%m-%d", time.localtime(g.get("zaman", 0))) == gun)
 
-    def saat_kullanim(self):
+    def _saat_kayitlari(self):
         e = _simdi() - 3600
-        return sum(1 for g in self.gecmis if g.get("zaman", 0) >= e)
+        return [g for g in self.gecmis if g.get("zaman", 0) >= e]
+
+    @staticmethod
+    def _klip_ek(g):
+        return g.get("tur") == "klip" and "/izleyici_" in str(g.get("olay"))
+
+    def saat_kullanim(self):
+        """Son 1 saatte veri inen (bayt>0) ya da şu an aktif TÜM indirmeler (kesit + izleyici klibi); toplam <= saatlik_sinir.
+        Klip iş kaydı sayılmaz (klipler tek tek 'ek' kayıtlarla sayılır; çift sayım olmasın). 0 baytlık denemeler sayılmaz."""
+        n = 0
+        for g in self._saat_kayitlari():
+            if g.get("tur") == "klip" and not self._klip_ek(g):
+                n += 1 if g.get("ok") is None else 0
+            elif g.get("ok") is None or g.get("bayt") is None or int(g.get("bayt") or 0) > 0:
+                n += 1
+        return n
+
+    def saat_klip_kullanim(self):
+        return sum(1 for g in self._saat_kayitlari() if self._klip_ek(g) and int(g.get("bayt") or 0) > 0)
+
+    def saat_deneme(self):
+        """Son 1 saatteki TÜM denemeler (kesit + klip, 0 baytlıklar dahil) — sonsuz istek döngüsüne karşı geniş tavan."""
+        return len(self._saat_kayitlari())
+
+    def kesit_dolu(self, ay):
+        if not sinirlar.acik():
+            return False
+        return self.saat_kullanim() >= ay["saatlik_sinir"] or self.saat_deneme() >= DENEME_CARPANI * ay["saatlik_sinir"]
+
+    def gunluk_dolu(self, ay):
+        return sinirlar.acik() and self.bugun_bayt() >= ay["gunluk_sinir_mb"] * 1024 ** 2
+
+    def klip_dolu(self, ay):
+        return sinirlar.acik() and (self.kesit_dolu(ay) or self.saat_klip_kullanim() >= max(1, ay["saatlik_sinir"] // 2))
 
     def sec(self):
         t = _simdi()
+        if self.duraklatildi == "kota" and not sinirlar.acik():      # sınır kapatıldı: kendiliğinden devam
+            self.duraklatildi = ""
+            self.kaydet()
+            o.bildirim_yaz("motor_degisti", durum="calisiyor", neden="")
         if self.duraklatildi or t < self.engel_bitis:
             return None
         ay = ayarlar.oku()
@@ -182,15 +234,15 @@ class Motor:
             self.kaydet()
             o.bildirim_yaz("motor_degisti", durum="duraklatildi", neden="disk")
             return None
-        if self.saat_kullanim() >= ay["saatlik_sinir"]:
-            return None
-        if self.bugun_bayt() >= ay["gunluk_sinir_mb"] * 1024 ** 2 and self.kota_atla != time.strftime("%Y-%m-%d"):
+        if self.gunluk_dolu(ay) and self.kota_atla != time.strftime("%Y-%m-%d"):
             self.duraklatildi = "kota"
             self.kaydet()
             o.bildirim_yaz("motor_degisti", durum="duraklatildi", neden="kota")
             self.masaustu("Otomatik kesit durdu", "Günlük indirme sınırına ulaşıldı. Devam etmek için arayüzden \"Devam et\" de.")
             return None
-        hazir = [j for j in self.isler if not j.get("aktif") and j["sonraki"] <= t]
+        kesit_dolu, klip_dolu = self.kesit_dolu(ay), self.klip_dolu(ay)
+        hazir = [j for j in self.isler if not j.get("aktif") and j["sonraki"] <= t
+                 and not (kesit_dolu if j["tur"] != "klip" else klip_dolu)]
         if not hazir:
             return None
         return min(hazir, key=lambda j: (j["tur"] == "klip", not j["elle"], -j["puan"], j["an"]))
@@ -202,14 +254,6 @@ class Motor:
                 and not (k / "kesit_durumu.json").exists() and not self.is_bul(k))
 
     def tara(self):
-        with self.k:
-            silinen = [j for j in self.isler if self.silindi_mi(j) and not j.get("aktif")]
-            for j in silinen:
-                self.isler.remove(j)
-            if silinen:
-                self.kaydet()
-        for j in silinen:
-            shutil.rmtree(Path(j["klasor"]), ignore_errors=True)
         ay = ayarlar.oku()
         t = _simdi()
         # olay akışı (yalnız okunur)
@@ -262,9 +306,7 @@ class Motor:
             if not isinstance(c, dict):
                 continue
             k = c.get("komut")
-            if k == "durdur":
-                self.iptal = True
-            elif k == "devam":
+            if k == "devam":
                 if self.duraklatildi == "kota":
                     self.kota_atla = time.strftime("%Y-%m-%d")
                 self.duraklatildi, self.ardisik_engel, self.engel_bitis = "", 0, 0.0
@@ -310,8 +352,6 @@ class Motor:
         while not self.iptal:
             try:
                 self.komutlari_isle()
-                if self.iptal:
-                    break
                 self.tara()
                 j = self.sec()
                 if j:
@@ -358,7 +398,7 @@ class Motor:
                 metin = {"engel3": "Kick 3 kez üst üste engelledi; otomatik kesit durduruldu.",
                          "kullanici": "Otomatik kesit elle duraklatıldı.",
                          "disk": "Diskte yeterli boş yer yok (2 GB'ın altında).",
-                         "kota": "Günlük indirme sınırına ulaşıldı."}.get(neden, "")
+                         "kota": "Günlük indirme sınırına ulaşıldı (Ayarlar → Sınırlar'dan kapatılabilir)."}.get(neden, "")
             elif t < self.engel_bitis:
                 durum, neden, metin = "bekliyor_engel", "", "Kick engel verdi; kısa süre beklenecek."
             elif self.hata[0]:
@@ -367,8 +407,8 @@ class Motor:
                 durum = "iniyor"
             elif not ay["acik"]:
                 metin = "Otomatik kesit kapalı (Ayarlar)."
-            elif self.saat_kullanim() >= ay["saatlik_sinir"]:
-                metin = "Saatlik indirme sınırına ulaşıldı; kısa süre beklenecek."
+            elif self.kesit_dolu(ay):
+                metin = "Saatlik indirme sınırına ulaşıldı; kısa süre beklenecek (Ayarlar → Sınırlar'dan kapatılabilir)."
             ileri = [j["sonraki"] for j in bekle if j["sonraki"] > t]
             try:
                 bos = shutil.disk_usage(o.CIKTI if o.CIKTI.exists() else KOK).free
@@ -381,7 +421,7 @@ class Motor:
                  "engel_bitis": self.engel_bitis if t < self.engel_bitis else 0, "ardisik_engel": self.ardisik_engel,
                  "bekleyen_sayi": len(bekle), "bos_alan_bayt": bos, "internet_var": not (self.ag_hata > self.ag_ok and t - self.ag_hata < 300),
                  "sonraki_deneme": min(ileri) if ileri else 0, "aktif_is": dict(self.aktif), "kuyruk": sira,
-                 "saat_kullanim": self.saat_kullanim(), "saat_sinir": ay["saatlik_sinir"],
+                 "saat_kullanim": self.saat_kullanim(), "saat_sinir": ay["saatlik_sinir"], "saat_deneme": self.saat_deneme(), "saat_dolu": self.kesit_dolu(ay), "sinirlar_acik": sinirlar.acik(),
                  "bugun_inen": sum(1 for g in bugun if g.get("ok") and g.get("tur") == "kesit"),
                  "bugun_basarisiz": sum(1 for g in bugun if not g.get("ok") and g.get("tur") == "kesit"),
                  "bugun_boyut_bayt": sum(int(g.get("bayt") or 0) for g in bugun)}
@@ -389,6 +429,7 @@ class Motor:
 
     # ------------------------------------------------------------------ iş çalıştırma
     def calistir(self, j):
+        self.yer_guncelle(j)
         j["aktif"] = True
         j["deneme_baslangic"] = _simdi()
         self.aktif = {"klasor": j["klasor"], "tarih": j["tarih"], "no": j["no"], "yayinci": j["yayinci"], "puan": j["puan"],
@@ -410,6 +451,8 @@ class Motor:
         except kn.Engel as e:
             self.yeni_temizle(Path(j["klasor"]))
             self.engel(j, str(e))
+        except kn.OlayOncesi as e:
+            self.basarisiz(j, str(e), "video_yok", kesin=True)
         except kn.VodYok as e:
             self.vod_yok(j, str(e))
         except kn.Gecici as e:
@@ -430,11 +473,6 @@ class Motor:
                 pass
             self.aktif = {}
             self.hiz = kn.Hiz()
-            if self.silindi_mi(j):
-                with self.k:
-                    if j in self.isler:
-                        self.isler.remove(j)
-                shutil.rmtree(Path(j["klasor"]), ignore_errors=True)
             self.kaydet()
 
     @staticmethod
@@ -462,27 +500,30 @@ class Motor:
 
     def vod_yok(self, j, mesaj):
         t = _simdi()
-        canli = o.yayin_canli(j["yayinci"])
-        if canli and j["tur"] == "kesit":
-            return self.basarisiz(j, mesaj, "vod_yok")
+        canli = o.yayin_canli(j["yayinci"]) and j["tur"] == "kesit"
         if not j["vod_bekle_basi"]:
             j["vod_bekle_basi"] = t
-        if t - j["vod_bekle_basi"] > VOD_BEKLE_MAX_SN:
-            return self.basarisiz(j, "Yayının kaydı 24 saat içinde görünmedi.", "vod_yok")
-        j["sonraki"] = t + VOD_BEKLE_SN
-        self.durum_yaz(j, durum="vod_bekleniyor", hata="Yayın kaydı (VOD) henüz görünmüyor; 10 dakikada bir denenecek.",
+        # yayın sürerken VOD geç görünür: deneme hakkı yakılmaz, 4 dk'da bir en çok 1 saat; yayın bitmişse 10 dk'da bir 24 saat
+        gecen = t - j["vod_bekle_basi"]
+        aralik = VOD_CANLI_BEKLE_SN if canli and gecen <= VOD_CANLI_MAX_SN else VOD_BEKLE_SN     # canlıda ilk saat 4 dk, sonra 10 dk
+        if gecen > VOD_BEKLE_MAX_SN:
+            return self.basarisiz(j, "Yayının kaydı (VOD) 24 saat içinde görünmedi.", "vod_yok", kesin=True)
+        j["sonraki"] = t + aralik
+        self.durum_yaz(j, durum="vod_bekleniyor", hata="Yayın kaydı (VOD) henüz görünmüyor; %d dakikada bir denenecek." % (aralik // 60),
                        hata_kodu="vod_yok", hata_kisa="VOD bekleniyor", sonraki_deneme=j["sonraki"], yuzde=0)
 
-    def basarisiz(self, j, mesaj, kod):
+    def basarisiz(self, j, mesaj, kod, kesin=False):
         j["deneme"] += 1
+        if kod == "dosya_bozuk":
+            j["bozuk"] = int(j.get("bozuk") or 0) + 1
         if j["tur"] == "klip":
             j["sonraki"] = _simdi() + KLIP_ARALIK_SN
             if j["deneme"] >= 3:
                 self.isler.remove(j) if j in self.isler else None
             return
-        son = j["deneme"] >= MAX_DENEME
+        son = kesin or j["deneme"] >= MAX_DENEME
         kisa = {"engel": "Kick engelledi", "vod_yok": "VOD bulunamadı", "ag": "Ağ sorunu", "dosya_bozuk": "Dosya bozuk",
-                "disk_dolu": "Disk dolu"}.get(kod, "Hata")
+                "disk_dolu": "Disk dolu", "video_yok": "Video yok", "klasor_yok": "Klasör yok"}.get(kod, "Hata")
         j["sonraki"] = _simdi() + 60 * j["deneme"]
         alan = dict(durum="basarisiz" if son else "kuyrukta", hata=mesaj, hata_kodu=kod, hata_kisa=kisa, deneme=j["deneme"],
                     yuzde=0, hiz_bps=0, sonraki_deneme=0 if son else j["sonraki"])
@@ -520,9 +561,9 @@ class Motor:
         ay = ayarlar.oku()
         kl = Path(j["klasor"])
         if not o.yol_icinde(kl, o.CIKTI) or not kl.is_dir():
-            raise kn.Gecici("Olay klasörü bulunamadı.", "dosya_bozuk")
+            raise kn.Gecici("Olay klasörü bulunamadı.", "klasor_yok")
         p = self.pencere(j, ay)
-        kademe = j["deneme"] // 2
+        kademe = int(j.get("bozuk") or 0) // 2      # yalnız dosya_bozuk başarısızlıkları kaliteyi düşürür
         kay = self.kaynak_sec(j)
         try:
             gecici = o.guvenli_alt(kl, ".kesit_gecici")
@@ -568,7 +609,7 @@ class Motor:
     def kaynaktan_al(self, j, kay, ay, kademe, t_bas, t_bit, p, gecici, sonuc):
         """→ (ts_listesi, ilk_pdt, kalite_etiketi, kismi)."""
         sess = kn.oturum()
-        iptal = lambda: self.iptal or self.silindi_mi(j)
+        iptal = lambda: self.iptal
         if kay == "canli":
             fl = kn.formatlar(f"https://kick.com/{j['yayinci']}", ay["kalite"])
             f = fl[min(kademe, len(fl) - 1)]
@@ -591,7 +632,11 @@ class Motor:
         indirilen = {}
         while True:
             segs, bitti = kn.playlist_oku(sess, f[3])
-            if not segs or segs[0].bas > t_bas + 30 or segs[-1].bit < j["an"] - 30:
+            if segs and segs[0].bas > j["an"] + GEC_BASLAMA_SN:
+                if float(girdi.get("timestamp") or 0) > j["an"]:      # yayının kendisi de olaydan sonra başlamış: kesin
+                    raise kn.OlayOncesi("Olay yayın başlamadan önce olmuş; video yok.")
+                raise kn.VodYok("VOD listesi olayın zamanını henüz kapsamıyor.")      # pencereli/DVR liste olabilir: bekle
+            if not segs or segs[-1].bit < j["an"] - 30:     # yayının ilk saniyelerindeki olayda önceki pay eksik olabilir
                 raise kn.VodYok("Bu VOD olayın zamanını kapsamıyor.")
             sec = kn.secim(segs, t_bas, t_bit)
             kapsam = segs[-1].bit >= t_bit or (bitti and not girdi.get("is_live"))   # canlı VOD playlist'inde de ENDLIST görülüyor
@@ -604,21 +649,23 @@ class Motor:
                     break
                 raise kn.Gecici("VOD henüz yetişmedi; biraz sonra tekrar denenecek.", "ag")
             for _ in range(10):
-                if iptal():
+                if self.iptal:
                     raise kn.Iptal()
                 time.sleep(1)
         if kay == "vod":
             ts = [indirilen[s.idx] for s in sec if s.idx in indirilen]
             if len(ts) != len(sec):
                 raise kn.Gecici("Segmentler eksik indi.", "ag")
-            return ts, sec[0].bas, etiket, False
+            return ts, sec[0].bas, etiket, sec[0].bas > j["an"] - p["on_pay_sn"] + 2
         # yt-dlp bölümü
-        bas_ofs = max(0.0, t_bas - segs[0].bas)
+        bas_ofs = int(max(0.0, t_bas - segs[0].bas))      # yt-dlp'ye giden tam sayı başlangıç (yuvarlama burada belli olsun)
         bit_ofs = t_bit - segs[0].bas
         self.durum_yaz(j, asama="ytdlp", yuzde=10)
         dosya = kn.ytdlp_bolum(vod_url, f[2], bas_ofs, min(bit_ofs, segs[-1].bit - segs[0].bas), gecici / "ytdlp")
         sonuc["bayt"] += dosya.stat().st_size
-        return [dosya], segs[0].bas + bas_ofs, etiket, False
+        ts, onrulo = kn.ytdlp_ts(dosya, gecici / "ytdlp" / "bolum.ts")      # mp4/mkv → MPEG-TS (medya.kesim yalnız TS kabul eder)
+        ilk_pdt = segs[0].bas + bas_ofs - onrulo      # asıl ilk paket: istenen başlangıçtan önceki anahtar kare payı kadar önce
+        return [ts], ilk_pdt, etiket, ilk_pdt > j["an"] - p["on_pay_sn"] + 2
 
     def indir_kismen(self, j, sess, sec, yerel, ay, sonuc, indirilen):
         yeni = [s for s in sec if s.idx not in indirilen]
@@ -626,11 +673,10 @@ class Motor:
         toplam_say = len(sec)
         bayt_ort = 0
         for i, s in enumerate(yeni):
-            if self.iptal or self.silindi_mi(j):
+            if self.iptal:
                 raise kn.Iptal()
             hedef = yerel / f"{s.idx:06d}.ts"
-            b = kn.segment_indir(sess, s, hedef, ay["hiz_siniri_kbps"], self.hiz,
-                                 lambda: self.iptal or self.silindi_mi(j))
+            b = kn.segment_indir(sess, s, hedef, ay["hiz_siniri_kbps"], self.hiz, lambda: self.iptal)
             indirilen[s.idx] = hedef
             sonuc["bayt"] += b
             if sonuc["bayt"] > max(1, toplam_say) * kn.SEG_MAX_BAYT:
@@ -689,47 +735,12 @@ class Motor:
             return None, "tepki_belirgin_degil"
         return baslangic_epoch + int(lo / 0.1) * 0.1 + r["tepe_sn"], ""
 
-    def aday_puani_hesapla(self, yol, yayinci, an, genis_on_sn):
-        """Geniş kesitte chat ve ses sinyallerini birleştirir; bileşen yoksa onu atlar."""
-        from ..analiz import chat_sinyal, puan as birlesik_puan, ses_sinyal
-
-        chat = None
-        sinyal = None
-        try:
-            sinyal = chat_sinyal.pencere_sinyali(yayinci, an)
-            chat = sinyal.get("bilesen") if sinyal else None
-        except Exception as e:
-            log.warning("chat sinyali hesaplanamadı (%s): %s", yayinci, e)
-
-        ses = None
-        try:
-            oz = ses_sinyal.saniyelik(yol)
-            adaylar = ses_sinyal.adaylar(oz, n=20, soguma_sn=5)
-            yakin = [a for a in adaylar if abs(a["saniye"] - genis_on_sn) <= min(30, genis_on_sn)]
-            if yakin:
-                ses = max(yakin, key=lambda a: a["puan"])["bilesen"]
-        except Exception as e:
-            log.warning("ses sinyali hesaplanamadı (%s): %s", yayinci, e)
-
-        sonuc = birlesik_puan.puan(chat=chat, ses=ses)
-        ham = sinyal.get("ham", {}) if chat and sinyal else {}
-        uyarilar = []
-        rutin = chat.get("rutin", 0) if chat else None
-        if rutin is not None and rutin >= 0.65:
-            uyarilar.append("rutin_chat")
-        if ham.get("mesaj", 0) >= 20 and ham.get("yazar", 0) <= 2:
-            uyarilar.append("az_katilimci")
-        return {"puan": sonuc["puan"], "bilesen": sonuc["bilesen"], "gerekce": sonuc["gerekce"],
-                "ham": {"mesaj": ham.get("mesaj", 0), "yazar": ham.get("yazar", 0),
-                        "ortak_tepki_yazari": ham.get("en_buyuk_grup_yazar", 0),
-                        "rutin_orani": round(rutin, 3) if rutin is not None else None},
-                "uyarilar": uyarilar}
-
     def kes(self, j, kl, ts, ilk_pdt, p, kismi):
         """Önce geniş pencere (tek indirme), tepki + chat çözümlemesi bu yerel dosyadan, sonra kesit.mp4 aynı segmentlerden."""
         from ..medya import kesim
         from .. import tespit
         an = j["an"]
+        on_var = max(0.0, an - ilk_pdt)      # kaynakta olaydan önce kaç sn var (yayının ilk dakikasında paydan kısa olabilir)
         gecici = kl / ".kesit_gecici"
         gen_yol = (kl / "kesit_genis.yeni.mp4") if j["genis"] else (gecici / "analiz.mp4")
         gen_yol.parent.mkdir(exist_ok=True)
@@ -738,7 +749,7 @@ class Motor:
             log.warning("geniş kesim hatası: %s", rg.get("hata"))
             return None
         vg = kesim.dogrula(gen_yol, rg.get("sure") or (p["genis_on_sn"] + p["genis_son_sn"]), tolerans_sn=1e6)
-        if not vg.get("ok") or (not kismi and (vg.get("sure") or 0) < 0.7 * (p["genis_on_sn"] + p["genis_son_sn"])):
+        if not vg.get("ok") or (not kismi and (vg.get("sure") or 0) < 0.7 * (p["genis_son_sn"] + min(p["genis_on_sn"], on_var))):
             log.warning("doğrulama hatası kesit_genis.mp4: %s", vg.get("hata") or vg.get("sure"))
             return None
         gbas = rg.get("gercek_bas") or (an - p["genis_on_sn"])
@@ -763,6 +774,9 @@ class Motor:
             chat_durum = "donmedi"
             notlar.append("chat:pencere_disi")
         bitis, bitis_nedeni = self.bitis_karari(p, None if cn_an is None else cn_an - an, None if tep is None else tep - an, chat_durum)
+        if ilk_pdt > an:      # kaynak olaydan sonra başlıyor: kesit boş kalmasın (en az ~10 sn içerik), geniş pencereyi aşmasın
+            bitis = round(min(max(bitis, ilk_pdt - an + 10), p["genis_son_sn"]), 2)
+            notlar.append("kaynak_gec_basladi")
         ps = {"kesit_baslangic_sn": -p["on_pay_sn"], "kesit_bitis_sn": bitis, "kesit_baslangic_epoch": an - p["on_pay_sn"],
               "kesit_bitis_epoch": an + bitis, "bitis_nedeni": bitis_nedeni}
         if cn_an is not None:
@@ -771,11 +785,6 @@ class Motor:
             ps.update(tepki_an_sn=round(tep - an, 2), tepki_an_epoch=round(tep, 2))
         if notlar:
             ps["notlar"] = notlar
-        try:
-            ps["degerlendirme"] = self.aday_puani_hesapla(gen_yol, j["yayinci"], an, p["genis_on_sn"])
-        except Exception as e:
-            # Puanlama kesit üretimini durdurmaz; eski akış güvenli yedek olarak kalır.
-            log.warning("aday puanlaması atlandı (%s): %s", j["yayinci"], e)
         hedef = [(gen_yol, an - p["genis_on_sn"], an + p["genis_son_sn"])]
         dosyalar = {"kesit_genis.mp4": {k: vg.get(k) for k in ("sure", "genislik", "yukseklik", "fps", "video", "ses", "boyut")}} if j["genis"] else {}
         gercek = {"kesit_genis.mp4": gbas}
@@ -786,7 +795,7 @@ class Motor:
                 log.warning("kesim hatası kesit.mp4: %s", rk.get("hata"))
                 return None
             v = kesim.dogrula(ky, rk.get("sure") or (p["on_pay_sn"] + bitis), tolerans_sn=1e6)
-            if not v.get("ok") or (not kismi and (v.get("sure") or 0) < 0.7 * (p["on_pay_sn"] + bitis)):
+            if not v.get("ok") or (not kismi and (v.get("sure") or 0) < 0.7 * (bitis + min(p["on_pay_sn"], on_var))):
                 log.warning("doğrulama hatası kesit.mp4: %s", v.get("hata") or v.get("sure"))
                 return None
             dosyalar["kesit.mp4"] = {k: v.get(k) for k in ("sure", "genislik", "yukseklik", "fps", "video", "ses", "boyut")}
@@ -817,12 +826,12 @@ class Motor:
             except queue.Empty:
                 continue
             try:
+                sistem.bellek_bekle(MEDYA_MIN_BOS_MB, MEDYA_BEKLE_SN, lambda: self.iptal)
+                if self.iptal:          # kapanıyor: yarım kalan zincir açılışta sürer
+                    return
                 self.medya_isle(j)
             except Exception:
                 log.exception("medya zinciri hatası")
-            finally:
-                if self.silindi_mi(j):
-                    shutil.rmtree(Path(j["klasor"]), ignore_errors=True)
 
     def medya_isle(self, j):
         kl = Path(j["klasor"])
@@ -841,6 +850,8 @@ class Motor:
                 break
             log.warning("medya zinciri hata verdi, 30 sn sonra yeniden denenecek: %s", hatalar)
             time.sleep(30)
+            if any("bellek" in h for h in hatalar):
+                sistem.bellek_bekle(MEDYA_MIN_BOS_MB, MEDYA_BEKLE_SN, lambda: self.iptal)
         try:       # kapak yoksa ya da yeni kesitten eskiyse (kesit_isle üretememişse) bir kez daha dene
             kp, ks = kl / "kapak.jpg", kl / "kesit.mp4"
             if ks.is_file() and (not kp.is_file() or kp.stat().st_mtime < ks.stat().st_mtime):
@@ -855,6 +866,11 @@ class Motor:
             mesaj = (mesaj + " Üretim uyarısı: " + "; ".join(hatalar)).strip()
         self.durum_yaz(j, durum="hazir", yuzde=100, asama="", hata=mesaj, sira=0)
         self.meta_ozet(j, self.durumlar.get(j["klasor"], {}))
+        try:       # video değeri (ayrı süreç) + isteğe bağlı oto edit; hata motoru etkilemez
+            from .. import uretim_kancasi
+            uretim_kancasi.kesit_hazir(kl)
+        except Exception as e:
+            log.warning("kesit_hazir kancası: %s", e)
         d = self.durumlar.get(j["klasor"], {})
         # kesit.mp4 asıl çıktı; taslak/tepki/ses üretilemediyse bildirim bunu açıkça söyler
         # dosya yoksa YA DA bu adım hata verdiyse (eski/yarım dosya kalmış olabilir) "üretilemedi" denir
@@ -931,7 +947,7 @@ class Motor:
                 kayitlar.append(kayit)
                 o.yaz(yol, kayitlar)
                 try:
-                    if self.saat_kullanim() >= ay["saatlik_sinir"] or self.bugun_bayt() >= ay["gunluk_sinir_mb"] * 1024 ** 2:
+                    if self.klip_dolu(ay) or self.gunluk_dolu(ay):
                         kayit["durum"], kayit["hata_kisa"] = "kuyrukta", "Saatlik sınır"
                         break
                     f = kn.klip_indir(j["yayinci"], a["klip_id"], kd / f"izleyici_{n:02d}")
@@ -979,14 +995,12 @@ class Motor:
     def masaustu(self, baslik, metin, acil=False, olay=None):
         def is_():
             try:
-                kmt = ["notify-send", "-a", "Olay Anı", "-u", "critical" if acil else "normal", "-t", "15000"]
-                if olay:
-                    kmt += ["-A", "ac=Olayı aç"]
-                r = subprocess.run(kmt + ["--", baslik, metin], capture_output=True, text=True, timeout=60)
-                if olay and r.stdout.strip() == "ac":
-                    py = KOD / ".venv" / "bin" / "python"
-                    subprocess.Popen([str(py if py.exists() else sys.executable), str(KOD / "uygulama.py"), "--olay", olay],
-                                     cwd=KOD, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                from .. import sistem
+                if not olay:
+                    sistem.bildir(baslik, metin, acil)
+                elif sistem.bildir_eylemli(baslik, metin, acil, "Olayı aç"):
+                    subprocess.Popen([sistem.python_yolu(KOD), str(KOD / "uygulama.py"), "--olay", olay],
+                                     cwd=KOD, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, **sistem.yeni_oturum_ayari(),
                                      stderr=subprocess.DEVNULL, env={**os.environ, "OLAYANI_KOK": str(KOK)})
             except Exception:
                 pass

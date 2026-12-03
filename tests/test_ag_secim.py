@@ -17,7 +17,7 @@ def _cfg(**k):
 
 
 def test_aday_sirasi_ve_tekrarsiz():
-    ad = ag.adaylar(_cfg(mod="otomatik", ek_adresler=["192.168.1.5:3128", "http://127.0.0.1:7897"]))
+    ad = ag.adaylar(_cfg(mod="otomatik", proxy="10.0.0.1:1080", ek_adresler=["192.168.1.5:3128", "http://127.0.0.1:7897"]))
     assert [a for a, _ in ad] == ["dogrudan", "clash", "telefon", "eski_telefon", "ek"]
     assert [u for _, u in ad][2] == "http://10.1.2.3:1080"
     assert ad[-1][1] == "http://192.168.1.5:3128"          # yinelenen Clash adresi atıldı
@@ -45,17 +45,17 @@ def test_ilk_calisan_secilir_ve_onbellek(monkeypatch):
 def test_hata_sonrasi_yeniden_secim_30sn(monkeypatch):
     durum = {"calisan": "http://127.0.0.1:7897"}
     monkeypatch.setattr(ag, "dene", lambda u, sure=4.0: u == durum["calisan"])
-    c = _cfg(mod="otomatik")
+    c = _cfg(mod="otomatik", proxy="http://10.0.0.1:1080")
     assert ag.proxy_adresi(c) == "http://127.0.0.1:7897"
     durum["calisan"] = "hicbiri"                                # her şey kapandı ama 30 sn dolmadı
     ag.tazele()
     assert ag.proxy_adresi(c) == "http://127.0.0.1:7897"    # hız sınırı: henüz yeniden seçilmez
     ag._sec["zaman"] -= 31
     assert ag.proxy_adresi(c) is None and ag.durum(c)["secili"] == "yok"
-    durum["calisan"] = "http://10.29.255.240:1080"
+    durum["calisan"] = "http://10.0.0.1:1080"
     ag.tazele()
     ag._sec["zaman"] -= 31
-    assert ag.proxy_adresi(c) == "http://10.29.255.240:1080"
+    assert ag.proxy_adresi(c) == "http://10.0.0.1:1080"
 
 
 def test_arayuz_degisince_yeniden_secim(monkeypatch):

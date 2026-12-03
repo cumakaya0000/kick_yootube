@@ -3,6 +3,7 @@ import os
 
 import yaml
 
+from .. import saglam
 from ..kick_api import KOK
 
 CONFIG = KOK / "config.yaml"
@@ -67,8 +68,8 @@ def dogrula(a):
     say("hiz_siniri_kbps", 0, 100000, "Hız sınırı (KB/s)")
     say("baslama_gecikmesi_sn", 0, 120, "Başlama gecikmesi (sn)")
     say("gunluk_sinir_mb", 100, 1000000, "Günlük indirme sınırı (MB)")
-    if "kalite" in a and a["kalite"] not in ("en_yuksek", "1080", "720", "480"):
-        h["kalite"] = "Kalite en yüksek, 1080, 720 ya da 480 olmalı."
+    if "kalite" in a and a["kalite"] not in ("en_yuksek", "1080", "720"):
+        h["kalite"] = "Kalite en yüksek, 1080 ya da 720 olmalı."
     for alan in ("acik", "izleyici_klipleri"):
         if alan in a and not isinstance(a[alan], bool):
             h[alan] = "Açık ya da kapalı olmalı."
@@ -113,7 +114,7 @@ def kaydet(**alan):
     for k, v in alan.items():
         if k in VARSAYILAN:
             veri["kesit"][k] = v
-    gecici = CONFIG.with_name(CONFIG.name + ".tmp")
+    gecici = saglam.gecici_ad(CONFIG)
     with open(gecici, "w", encoding="utf-8") as f:
         y.dump(veri, f)
     os.replace(gecici, CONFIG)

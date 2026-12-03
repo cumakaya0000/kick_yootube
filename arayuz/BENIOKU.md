@@ -1,6 +1,6 @@
 # arayuz/ — yapı ve ortak API (frontend-1 yazdı; F2 bunun üstüne kurar)
 
-Çalıştırma: `.venv/bin/python uygulama.py [--tepside] [--taklit]`. Deneme: `OLAYANI_KOK=<kopya kök> QT_QPA_PLATFORM=offscreen`.
+Çalıştırma: `python uygulama.py (venv içinden) [--tepside] [--taklit]`. Deneme: `OLAYANI_KOK=<kopya kök> QT_QPA_PLATFORM=offscreen`.
 `--taklit` / `OLAYANI_TAKLIT=1` sadece geliştirme içindir (arayuz/taklit.py, servis dataclass'larını döner); varsayılan GERÇEK servis.
 
 ## Dosyalar (sahip)
@@ -26,7 +26,7 @@
 | `ekranlar/olaylar.py` | `OlaylarSayfasi` | `(depo, pencere)` |
 | `ekranlar/olay_detay.py` | `OlayDetaySayfasi` | `(depo, pencere)` |
 | `ekranlar/ayarlar.py` | `AyarlarSayfasi` | `(depo, pencere)` |
-| `ekranlar/bant.py` | `UyariBandi` | `(depo, pencere)` — pencerenin en üstündeki `bant_yuvasi`'na eklenir |
+| `ekranlar/bant.py` | `UyariBandi` | `(depo, pencere)` — `pencere.ust_katman`a (ortak/ust_katman.py: yerleşime girmeyen yüzen kart, 5 sn kararlılık, 10 dk tekrar yok, küçültülebilir) eklenir |
 | `ekranlar/bildirim.py` | `BildirimMerkezi` | `(depo, pencere)`; `toast(tur, baslik, metin, eylemler)`, `cekmeceyi_ac()`, sinyal `okunmamis_degisti(int)` |
 Sayfa: `ortak.kartlar.Sayfa`'dan türet (içerik ≤1800 px ortalı, kenar 24/32, `self.kok` QVBoxLayout, `self.sinif` 'S'|'M'|'L', `sinif_degisti`).
 Kancalar (hepsi isteğe bağlı): `baslik()->str` (üst çubuk), `yol()->[str]` (doluysa geri oku + "baslik › yol" gösterilir), `ac(**param)` (her gezinişte),
@@ -47,3 +47,5 @@ Komutlar (arka planda): `dinlemeyi_baslat/durdur()`, `tekrar_dene()`, `tunel_yen
 
 ## Kurallar
 - Ham hex yazma; `tema` kullan. Metinler Türkçe. Yavaş iş = `arka_plan`. Kesilen metin `Elide` + tooltip. Düğme asla metinden küçük olmaz (`Dugme` bunu yapar).
+
+| `tepsi_hafif.py` | `main()` | Pencere kapanınca / `--tepside` ile açılan HAFİF tepsi süreci (QtWidgets+QtNetwork; servis/QML/mpv yok). Durumu data/durum/*.json'dan okur; "Tamamen kapat" alt süreçte `servis.tumunu_kapat` çağırır |

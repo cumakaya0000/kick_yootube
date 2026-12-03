@@ -148,7 +148,7 @@ def olay_klasoru(tarih, no):
             return None
         g = CIKTI / str(tarih)
         bul = sorted(g.glob(f"{int(no):03d}_*")) if g.is_dir() else []
-        p = bul[0] if bul else None
+        p = max(bul, key=lambda k: (k / "meta.json").stat().st_mtime if (k / "meta.json").exists() else 0) if bul else None
     return p if p and yol_icinde(p, CIKTI) and p.is_dir() else None
 
 

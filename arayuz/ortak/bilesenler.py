@@ -73,10 +73,13 @@ class Dugme(QPushButton):
         if not ad: return
         pm = piksel(ad, 18, self._renk())
         if aci: pm = pm.transformed(QTransform().rotate(aci), Qt.SmoothTransformation)
-        self.setIcon(pm); self.setIconSize(QSize(18, 18))
+        if self._metin and not pm.isNull():                  # simge ile yazı arasına 6 px boşluk
+            o = pm.devicePixelRatio(); b = QPixmap(int(24 * o), int(18 * o)); b.setDevicePixelRatio(o); b.fill(Qt.transparent)
+            r = QPainter(b); r.drawPixmap(QPointF((18 - pm.width() / o) / 2, (18 - pm.height() / o) / 2), pm); r.end(); pm = b
+        self.setIcon(pm); self.setIconSize(QSize(24 if self._metin else 18, 18))
     def _sabitle(self):
         if self.text():
-            w = self.fontMetrics().horizontalAdvance(self.text()) + (34 if self._ikon else 0) + 34
+            w = self.fontMetrics().horizontalAdvance(self.text()) + (36 if self._ikon else 0) + 34
             self.setMinimumWidth(w)
     def metin_ata(self, m):
         self._metin = m; self.setText(m); self._sabitle()
@@ -115,7 +118,10 @@ class Rozet(QWidget):
         self._nabiz_ac_kapat()
         f = T.tip("mikro"); self._f = f
         w = QFontMetrics(f).horizontalAdvance(self._m) + 1.1 * len(self._m) + 12 + 16 + 8
-        self.setFixedWidth(int(w)); self.update()
+        self.setFixedWidth(max(int(w), getattr(self, "_yuva", 0))); self.update()
+    def yuva_ata(self, metinler):
+        """Genişlik bu metinlerin en genişine sabitlenir: durum değişince yanındakiler oynamaz."""
+        self._yuva = max(int(QFontMetrics(self._f).horizontalAdvance(m.upper()) + 1.1 * len(m) + 36) for m in metinler); self._kur()
     def _nabiz_ac_kapat(self):
         # nabız yalnız rozet gerçekten görünürken (sayfa/pencere gizliyken değil) ve en çok 10 fps
         ac = self._tur in ("canli", "acilis") and self.isVisible()
@@ -182,7 +188,7 @@ class SayacKutusu(QWidget):
         v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(2)
         self._tip = "sayi_xl" if buyuk else "sayi_l"
         self.b = etiket(baslik.upper(), "mikro", T.YAZI2, elide=True); self.d = etiket("", self._tip)
-        self.a = etiket("", "kucuk", T.YAZI2); self.a.setWordWrap(True)
+        self.a = etiket("", "kucuk", T.YAZI2, elide=True)           # tek satır + sabit yükseklik: alt metin değişince/boşalınca kutu zıplamaz
         for w in (self.b, self.d, self.a): v.addWidget(w)
         self.d.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         v.addStretch(1)
@@ -191,7 +197,7 @@ class SayacKutusu(QWidget):
     def ayarla(self, deger, alt=None, ton="normal"):
         renk = {"normal": T.YAZI, "uyari": T.UYARI, "hata": T.HATA_YAZI, "sari": T.SARI}.get(ton, T.YAZI)
         self.d.setText(str(deger)); self.d.setStyleSheet(f"color:{renk}; {T.tip_qss(self._tip)}")
-        self.a.setText(alt or ""); self.a.setVisible(bool(alt))
+        self.a.metin_ata(alt or ""); self.a.setFixedHeight(self.a.fontMetrics().height() + 2)
 
 class Cip(QLabel):
     """Küçük hap etiket. Cip('Bugün 3 an', tur='sari'|'normal'|'uyari'|'bilgi'). En çok 24 karakter + …"""
@@ -465,7 +471,7 @@ class ChatAkisi(Ertele, QFrame):
                 self._idler.add(i)
                 if len(self._idler) > 1500: self._idler = set(list(self._idler)[-600:])
             yeni.append(m)
-        if not self.hizali or self.model.rowCount() == 0: self.ekle(yeni); return
+        if not self.hizali: self.ekle(yeni); return
         t = time.monotonic(); self._bekle += [(t, m) for m in yeni]; self._bekle.sort(key=lambda x: getattr(x[1], "zaman", 0)); self._zaman()
     def _hizali_birak(self, hepsi=False):
         if not self._bekle: return
@@ -474,7 +480,7 @@ class ChatAkisi(Ertele, QFrame):
         except Exception: pdt = None
         cik = []; kal = []
         for t, m in self._bekle:
-            if hepsi or pdt is None or getattr(m, "zaman", 0) <= pdt or simdi - t > 3.0: cik.append(m)
+            if hepsi or pdt is None or getattr(m, "zaman", 0) <= pdt or simdi - t > 15.0: cik.append(m)
             else: kal.append((t, m))
         self._bekle = kal
         if cik: self.ekle(cik)

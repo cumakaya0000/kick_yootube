@@ -1,12 +1,12 @@
-"""Tek kopya kilidi: flock (süreç ölünce işletim sistemi bırakır → yarış ve eski pid sorunu yok) + pid dosyası.
+"""Tek kopya kilidi: dosya kilidi (flock/msvcrt; süreç ölünce işletim sistemi bırakır → yarış ve eski pid sorunu yok) + pid dosyası.
 
 Kullanım:  k = Kilit(yol); k.al() → True/False; süreç boyunca nesneyi tut. Kilit dosyasının İÇİ sadece bilgi içindir
-(pid); gerçek kilit flock'tur. `tutuluyor(yol)` başka biri tutuyor mu diye bakar (kilidi almadan bırakır).
+(pid); gerçek kilit dosya kilididir. `tutuluyor(yol)` başka biri tutuyor mu diye bakar (kilidi almadan bırakır).
 """
 import os
 from pathlib import Path
 
-from ._fcntl_uyum import flock
+from . import sistem
 
 
 class Kilit:
@@ -17,9 +17,7 @@ class Kilit:
     def al(self):
         self.yol.parent.mkdir(parents=True, exist_ok=True)
         f = open(self.yol, "a+")
-        try:
-            flock(f, 2 | 4)
-        except OSError:
+        if not sistem.dosya_kilitle(f, bekle=False):
             f.close()
             return False
         f.seek(0)
@@ -32,7 +30,7 @@ class Kilit:
     def birak(self):
         if self.f:
             try:
-                flock(self.f, 8)
+                sistem.dosya_kilidi_birak(self.f)
             finally:
                 self.f.close()
                 self.f = None
@@ -45,11 +43,9 @@ def tutuluyor(yol):
         return False
     try:
         with open(yol, "a+") as f:
-            try:
-                flock(f, 2 | 4)
-            except OSError:
+            if not sistem.dosya_kilitle(f, bekle=False):
                 return True
-            flock(f, 8)
+            sistem.dosya_kilidi_birak(f)
             return False
     except OSError:
         return False

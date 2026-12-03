@@ -185,9 +185,9 @@ class ToastYoneticisi(QObject):
     def _ust_ofset(self):
         """Uyarı bandının ve üst çubuğun altı (toast'lar bantları örtmesin)."""
         y = 0
-        bant = getattr(self.ana, "bant", None)
-        if bant is not None and bant.isVisible():
-            y += bant.height()
+        kat = getattr(self.ana, "ust_katman", None)
+        if kat is not None and kat.isVisible():
+            y += kat.height() + 8                      # üst katmandaki uyarı kartının altına dizilir (örtmez)
         return y + T.UST_YUKSEKLIK + 12
 
     def _diz(self, anim=True, yeni=None):

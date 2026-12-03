@@ -60,9 +60,6 @@ class Depo(QObject):
     # ------------------------------------------------------------ yaşam
     def baslat_yoklama(self):
         self._yayincilari_oku()
-        # Yayın canlılık durumu dinleyici yanıtından bağımsız yenilensin.
-        # Dinleyici kapalı/yavaş olsa bile ana ekrandaki kartlar güncel kalır.
-        self._yayin_yenile(zorla=True)
         for f in (self._durum_yokla, self._ist_yokla, self._olay_yokla, self._akis_yokla, self._bildirim_oku):
             f()
         for t in (self.t_durum, self.t_ist, self.t_olay, self.t_akis): t.start()
@@ -73,19 +70,6 @@ class Depo(QObject):
     def yenile(self):
         for f in (self._durum_yokla, self._ist_yokla, self._olay_yokla): f()
         self._yayin_yenile(zorla=True)
-
-    def yayinci_listesi_yenile(self):
-        """Ayarlar'dan yayıncı eklendi/çıkarıldı: yeni kart ve canlılık bilgisini hemen yükle."""
-        self._yayincilari_oku()
-        self._ist_yokla()
-        self._durum_yokla()
-        yenile = getattr(self.sv, "yayin_bilgisi_yenile", None)
-        if yenile:
-            def taze():
-                try: return yenile(en_az_aralik_sn=0)
-                except TypeError: return yenile()
-            self._son_yayin_yenile = time.time()
-            self._is("yayin-yeni", taze, self._yayin_geldi)
 
     def _is(self, anahtar, fn, ok, *a):
         """Aynı anahtarlı işi üst üste bindirmez."""
@@ -255,7 +239,10 @@ class Depo(QObject):
         if self.islemde.get(ad): return
         self.islemde[ad] = True
         def ok(r):
-            self.islemde[ad] = False; self.islem_bitti.emit(ad, True, basari); self._durum_yokla()
+            self.islemde[ad] = False
+            if ad == "tunel" and isinstance(r, dict) and r.get("ok") is False:
+                self.islem_bitti.emit(ad, False, "Bağlantı servisi çalışmıyor; uygulamayı yeniden başlatınca açılır."); self._durum_yokla(); return
+            self.islem_bitti.emit(ad, True, basari); self._durum_yokla()
         def hata(e):
             self.islemde[ad] = False; self.islem_bitti.emit(ad, False, hata_metni(e)); self._durum_yokla()
         arka_plan(fn, *a, ok=ok, hata=hata)

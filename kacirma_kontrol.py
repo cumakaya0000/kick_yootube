@@ -2,7 +2,7 @@
 
 Girdi dosyası (her satır):  SS:DD  nick: mesaj      (saat isteğe bağlı)
 Kullanım:
-  .venv/bin/python kacirma_kontrol.py rraenee data/kontrol/ornek.txt [--tarih 2026-11-23]
+  python kacirma_kontrol.py rraenee data/kontrol/ornek.txt [--tarih 2026-11-23]
 """
 import argparse
 import json

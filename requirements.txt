@@ -1,13 +1,24 @@
 # Olay Anı pip bağımlılıkları (kur.py --onar bunu okur; sadece .venv'e kurulur)
 PySide6-Essentials
+PySide6-Addons
 PyYAML
-ruamel.yaml
 yt-dlp
 curl_cffi
 streamlink
 python-mpv
+# --- Çalışma zamanı (2026-11-30, HEDEF F): çalışan .venv'de zaten kurulu olanlar + anahtar deposu
 numpy
+pillow
 pyqtgraph
-Pillow
-tzdata; platform_system == "Windows"
-psutil
+weasyprint
+ruamel.yaml
+requests
+websockets>=15
+faster-whisper
+cryptography
+keyring
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2
+psutil; sys_platform == "win32"
+tzdata; sys_platform == "win32"

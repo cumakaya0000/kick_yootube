@@ -28,11 +28,12 @@ class TaklitServis:
     def __init__(self):
         self._calisiyor = True; self._pid = 4242; self._bas = time.time() - 3 * 3600 - 700
         self._chat_n = 0
+        self._yay = list(ADLAR); self._sinir = False; self._hesap_t = None; self._hesap = False; self._ts = {}
 
     # ---- kimlik
     def bugun(self): return time.strftime("%Y-%m-%d")
     def gunleri_listele(self): return [self.bugun(), time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))]
-    def ayarlari_oku(self): return S.Ayarlar(yayincilar=list(ADLAR), proxy_kullan=True, proxy="http://10.29.255.240:1080", tespit={}, dinleyici={})
+    def ayarlari_oku(self): return S.Ayarlar(yayincilar=list(self._yay), proxy_kullan=True, proxy="http://10.0.0.1:1080", tespit={}, dinleyici={})
 
     # ---- durum
     def _yd(self, ad):
@@ -124,10 +125,51 @@ class TaklitServis:
     def zorla_durdur(self): self._calisiyor = False; return True
     def yeniden_dene(self, *a, **k): self._calisiyor = True; return self._pid
     def tunel_durum(self): return self.durum_oku().tunel
-    def tunel_yeniden_ac(self): return None
+    def tunel_yeniden_ac(self): return {"ok": True, "neden": ""}
     def adres_durumu(self): return self.durum_oku().adres
     def adres_onaylandi(self, adres=None): return self.durum_oku().adres
     def adres_kontrol(self): return S.AdresTesti(True, 180, "https://abc-def-ghi.trycloudflare.com/kick/webhook", None, 2)
     def ag_testi(self): return S.AgTesti(True, 175, "proxy")
     def kick_url(self, y): return f"https://kick.com/{y}"
     def klasoru_ac(self, y): return None
+
+    # ---- 3 Aralık: sınırlar, yayıncı ekle/çıkar, Kick hesabı, kurulum, Tailscale (hepsi bellekte, ağsız)
+    def sinirlar_oku(self): return {"acik": self._sinir}
+    def sinirlar_ayarla(self, acik): self._sinir = bool(acik); return {"acik": self._sinir}
+    def yayinci_dogrula(self, ad):
+        time.sleep(.6); ad = (ad or "").strip().lower().split("kick.com/")[-1].strip("/")
+        return S.YayinciDogrulama(ad not in ("yok", "yokboyle"), ad, ad, ad == "rraenee", 1, None if ad not in ("yok", "yokboyle") else f"Kick'te '{ad}' adlı kanal bulunamadı.")
+    def yayinci_ekle(self, ad):
+        d = self.yayinci_dogrula(ad)
+        if not d.bulundu: raise S.AyarHatasi(d.hata)
+        if d.ad in self._yay: raise S.AyarHatasi(f"'{d.ad}' zaten listede.")
+        self._yay.append(d.ad); return d, None
+    def yayinci_cikar(self, ad): self._yay = [y for y in self._yay if y != ad]; return None
+    def kick_hesap_durumu(self):
+        b = bool(self._hesap_t) and time.time() - self._hesap_t < 3
+        if self._hesap_t and not b: self._hesap, self._hesap_t = True, None
+        return {"bagli": self._hesap, "durum": "bagli" if self._hesap else "bagli_degil", "kullanici": "deneme_hesap" if self._hesap else "", "kapsam": "user:read channel:read events:subscribe",
+                "baglanti_zamani": None, "redirect_adresi": "http://localhost:8765/kick/geri", "kimlik_var": True, "baglaniyor": b, "hata": None, "panel_notu": ""}
+    def kick_bagla_baslat(self): self._hesap_t = time.time(); return {"ok": True, "url": "", "neden": ""}
+    def kick_bagla_iptal(self): self._hesap_t = None
+    def kick_baglanti_kes(self): self._hesap = False; self._hesap_t = None; return {"ok": True, "iptal_edildi": True}
+    def kick_anahtar_kaydet(self, cid, sec): time.sleep(.5); return {"ok": True, "neden": ""}
+    def kick_kurulum_denetle(self, disaridan=True):
+        time.sleep(.5); a = lambda ad, d, ac, y="", k="", b="": {"ad": ad, "durum": d, "aciklama": ac, "yapilacak": y, "kopyala": k, "baglanti": b}
+        return [a("Kick anahtarları", "tamam", "Client ID ve Secret kayıtlı."), a("Kick token", "tamam", "Kick anahtarları kabul ediyor."),
+                a("Webhook adresi", "tamam", "Adres hazır.", "Kick panelinde Webhook URL alanına aynen bu adres yazılı olmalı.", "https://abc-def-ghi.trycloudflare.com/kick/webhook", "https://kick.com/settings/developer"),
+                a("Adres dışarıdan erişilebilir", "tamam", "Dışarıdan GET 200 döndü."), a("Abonelikler", "tamam", "Bütün yayıncılar için chat aboneliği tam."),
+                a("Son webhook", "eksik", "Son mesaj 3 saat önce (yayıncılar kapalı olabilir).")]
+    def tailscale_durumu(self, disaridan=False):
+        t = self._ts; kur = t.get("kur", 0); now = time.time()
+        kurulu = bool(t.get("kurulu")) or (kur and now - kur > 3)
+        if kur and now - kur > 3: t["kurulu"] = True
+        giris = "tamam" if t.get("giris") else ("gerekli" if kurulu else "yok")
+        return {"kurulu": kurulu, "calisiyor": kurulu, "giris": giris, "arka_uc": "Running" if giris == "tamam" else None, "giris_url": "", "adres": "https://demo.tailnet.ts.net" if giris == "tamam" else "",
+                "webhook_url": "https://demo.tailnet.ts.net/kick/webhook" if giris == "tamam" else "", "funnel_acik": bool(t.get("funnel")), "secili": bool(t.get("secili")),
+                "saglik": "alici_var" if (disaridan and t.get("funnel")) else None, "kurulum_baglantisi": "",
+                "kurulum": {"calisiyor": bool(kur) and not kurulu, "yuzde": min(99, int((now - kur) / 3 * 100)) if kur and not kurulu else 0, "metin": "İndiriliyor…" if kur and not kurulu else "", "sonuc": None}}
+    def tailscale_kur(self, ilerleme=None): self._ts["kur"] = time.time(); time.sleep(3.2); return {"ok": True, "neden": ""}
+    def tailscale_giris_baslat(self): self._ts["giris"] = True; return {"ok": True, "url": "https://login.tailscale.com/a/demo", "neden": ""}
+    def tailscale_funnel_ac(self): self._ts["funnel"] = True; return {"ok": True, "neden": "", "baglanti": ""}
+    def tailscale_sec(self): self._ts["secili"] = True; return {"ok": True, "neden": "", "webhook_url": "https://demo.tailnet.ts.net/kick/webhook", "kick_paneli": "https://kick.com/settings/developer", "not": ""}

@@ -167,7 +167,7 @@ class OnizlemeKopru(QObject):
     # ------------------------------------------------------------ kart karesi
     def kare_sor(self, kanal):
         """Servisin elindeki son kare (varsa) `kare_hazir` ile gelir; açılışta ve detaydan dönünce çağrılır."""
-        if not self.aktif or self.bekci.get("durdu"): return
+        if not self.aktif or self.bekci.get("durdu") or not self.gorunur: return      # pencere gizli/küçük: kart yenilemesi TAM durur
         def ok(r):
             if shiboken6.isValid(self) and isinstance(r, dict) and r.get("yol"):
                 self.kareler[kanal] = (r["yol"], float(r.get("zaman") or 0)); self.kare_hazir.emit(kanal, r["yol"], float(r.get("zaman") or 0))

@@ -1,11 +1,6 @@
 """Arka plan işleri: ağ/ağır çağrılar arayüzü dondurmasın.
 arka_plan(fn, *args, ok=cb, hata=cb): sonuç ana thread'de geri çağrılır. hata_metni(e) -> kullanıcıya gösterilecek Türkçe metin."""
-import logging
-
-from PySide6.QtCore import QCoreApplication, QObject, QRunnable, QThreadPool, Signal, Slot
-import shiboken6
-
-_log = logging.getLogger("olayani.arayuz.isler")
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
 class _Dagitici(QObject):
     sonuc = Signal(object, object)
@@ -14,18 +9,12 @@ class _Dagitici(QObject):
         if cb is None: return
         try: cb(deger)
         except RuntimeError: pass     # pencere kapanmış olabilir
-        except BaseException: _log.exception("Arka plan sonucunu arayüze aktaran callback hata verdi")
 
-_dag = _Dagitici()
-_dag.sonuc.connect(_dag._al)
-
-
+_dag = None
 def _dagitici():
-    """Ana thread'de yaşayan dağıtıcı. Modül ilk içe aktarıldığında (ana thread) oluşturulur.
-
-    Daha önce tembel oluşturuluyordu; ilk çağrı bir işçi thread'den gelirse QObject o thread'e bağlanıyor,
-    sinyal de aynı thread'de doğrudan çalışıyor ve arayüz geri çağrıları yanlış thread'de Qt/shiboken
-    erişim ihlaline (shiboken6.abi3.dll, c0000005) yol açabiliyordu."""
+    global _dag
+    if _dag is None:
+        _dag = _Dagitici(); _dag.sonuc.connect(_dag._al)
     return _dag
 
 class _Is(QRunnable):
@@ -35,21 +24,8 @@ class _Is(QRunnable):
         d = _dagitici()
         try: r = self.fn(*self.args)
         except BaseException as e:    # noqa
-            _log.exception("Arka plan işi hata verdi: %s", getattr(self.fn, "__qualname__", repr(self.fn)))
-            self._gonder(d, self.hata, e)
-        else: self._gonder(d, self.ok, r)
-
-    @staticmethod
-    def _gonder(d, callback, deger):
-        if callback is None:
-            return
-        app = QCoreApplication.instance()
-        if app is None or QCoreApplication.closingDown() or not shiboken6.isValid(d):
-            return
-        try:
-            d.sonuc.emit(callback, deger)
-        except RuntimeError:
-            _log.debug("Arka plan sonucu gönderilmedi; arayüz kapanmış.")
+            d.sonuc.emit(self.hata, e)
+        else: d.sonuc.emit(self.ok, r)
 
 def arka_plan(fn, *args, ok=None, hata=None):
     _dagitici(); QThreadPool.globalInstance().start(_Is(fn, args, ok, hata))

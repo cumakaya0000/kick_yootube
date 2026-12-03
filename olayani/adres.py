@@ -20,17 +20,24 @@ def _oku():
 
 
 def mevcut_adres():
-    """Yalnız açık tünelin şu anki webhook adresi; eski kayıtları aktif adres sayma."""
+    """Şu anki webhook adresi: tünel tutucudan, yoksa son bilinen (tutucu durum dosyası / dinleyici durumu)."""
     t = ts.durum_oku() or {}
     if t.get("acik") and t.get("webhook_url"):
         return t["webhook_url"]
     return None
 
 
+def son_bilinen_adres():
+    t = ts.durum_oku() or {}
+    if t.get("webhook_url"):
+        return t["webhook_url"]
+    d = dr.json_oku(dr.DURUM_DOSYASI)
+    return d.get("webhook_url") if isinstance(d, dict) else None
+
+
 def onayla(adres=None, simdi=None):
     """Kullanıcı adresi Kick'e girdi. adres verilmezse şu anki adres onaylanır. Doğrulama 'dogrulaniyor' başlar."""
-    # Tünel kapalıyken log/dinleyici durumundaki son adres eski olabilir; onu yeni adres diye onaylama.
-    adres = adres or mevcut_adres()
+    adres = adres or mevcut_adres() or son_bilinen_adres()
     if not adres:
         return None
     simdi = simdi or time.time()
@@ -76,15 +83,13 @@ def degerlendir(dinleyici_calisiyor, canli_var, son_mesaj_zamani, dinleyici_basl
 
 def ozet(dinleyici_calisiyor=False, canli_var=False, son_mesaj_zamani=None, dinleyici_baslangic=None):
     """Arayüz bandı için sözlük: mevcut, onayli, degisti, onay_zamani, dogrulama{durum,mesaj}."""
-    # Kullanıcıya yalnızca açık tünelin adresini göster. Eski trycloudflare URL'si loglarda kalabilir,
-    # ama tünel kapalıyken Kick bu adrese ulaşamaz.
-    mevcut = mevcut_adres()
+    mevcut = mevcut_adres() or son_bilinen_adres()
     k = _oku()
     onayli = k.get("adres")
     dg = degerlendir(dinleyici_calisiyor, canli_var, son_mesaj_zamani, dinleyici_baslangic)
     t = ts.durum_oku() or {}
     return {"mevcut": mevcut, "onayli": onayli, "onay_zamani": k.get("onay_zamani"),
-            # Eski onay kaydı tutulur; arayüz yalnız güncel ve açık tünel adresini kullanır.
+            # onay yoksa da (ilk kurulum) kullanıcının adresi girmesi gerekir → bant açık
             "degisti": bool(mevcut and mevcut != onayli), "onaylandi_mi": bool(onayli),
             "adres_degisti_zamani": t.get("adres_degisti_zamani"),
             "dogrulama": dg}

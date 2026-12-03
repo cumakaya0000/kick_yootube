@@ -6,8 +6,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from ._fcntl_uyum import flock
-
+from . import sistem
 from .kick_api import KOK
 from .kesit import ayar as ayarlar
 from .kesit import ortak as o
@@ -86,12 +85,12 @@ def _satirlar():
 def _ekle(kayit):
     DOSYA.parent.mkdir(parents=True, exist_ok=True)
     with open(DOSYA, "a", encoding="utf-8") as f:
-        flock(f, 2)
+        sistem.dosya_kilitle(f)
         try:
             f.write(json.dumps(kayit, ensure_ascii=False) + "\n")
             f.flush()
         finally:
-            flock(f, 8)
+            sistem.dosya_kilidi_birak(f)
 
 
 def _gecerli():

@@ -7,6 +7,76 @@ KOK = Path(os.environ.get("OLAYANI_KOK") or Path(__file__).resolve().parents[2])
 LOG = KOK / "logs" / "medya.log"
 
 
+class Iptal(Exception):
+    """Kullanıcı işi iptal etti (oto_edit_uret(iptal=...))."""
+
+
+_IPTAL = threading.local()
+
+
+def iptal_ayarla(iptal):
+    """Bu iş parçacığı için iptal ölçütü: threading.Event ya da çağrılabilir (True -> iptal). None -> kapat."""
+    _IPTAL.o = iptal
+
+
+def iptal_mi(o=None):
+    o = o if o is not None else getattr(_IPTAL, "o", None)
+    if o is None:
+        return False
+    try:
+        return bool(o.is_set() if hasattr(o, "is_set") else o())
+    except Exception:
+        return False
+
+
+def iptal_kontrol():
+    if iptal_mi():
+        raise Iptal()
+
+
+def _iptal_bekci(p, bitti):
+    """İptal istenirse p'nin tüm süreç ağacını sonlandırır (p yeni oturumda başlamış olmalı)."""
+    from .. import sistem
+    olcut = getattr(_IPTAL, "o", None)      # iş parçacığına özel; bekçi kendi iş parçacığında çalışır
+
+    def calis():
+        while not bitti.is_set() and p.poll() is None:
+            if iptal_mi(olcut):
+                sistem.surec_grubunu_sonlandir(p)
+                time.sleep(2)
+                if p.poll() is None:
+                    sistem.surec_grubunu_sonlandir(p, zorla=True)
+                return
+            time.sleep(0.2)
+    threading.Thread(target=calis, daemon=True).start()
+
+
+def oturum_ayari():
+    """İptal ölçütü varsa alt süreç kendi grubunda başlar (ağaç sonlandırılabilsin); yoksa {} (eski davranış)."""
+    if getattr(_IPTAL, "o", None) is None:
+        return {}
+    from .. import sistem
+    return sistem.yeni_oturum_ayari()
+
+
+def alt_surec_calistir(komut, timeout=None, **kw):
+    """subprocess.run(capture_output, text) benzeri; iptal edilebilir. -> (returncode, stdout, stderr). İptalde Iptal fırlatır."""
+    p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **oturum_ayari(), **kw)
+    bitti = threading.Event()
+    if getattr(_IPTAL, "o", None) is not None:
+        _iptal_bekci(p, bitti)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        raise
+    finally:
+        bitti.set()
+    iptal_kontrol()
+    return p.returncode, out, err
+
+
 def log(satir):
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -88,49 +158,29 @@ def mp4_mu_gecerli(yol, min_sure=0.2):
 
 
 RSS_LIMIT_MB = int(os.environ.get("OLAYANI_MEDYA_RSS_MB", "1536"))   # medya ffmpeg süreci başına bellek tavanı
+DURDUR_BOS_MB = int(os.environ.get("OLAYANI_MEDYA_DURDUR_MB", "500"))    # bilgisayarda bu kadar boş bellek kalınca ffmpeg durdurulur, sonra yeniden denenir
 _ONCE = None
 
 
+def _bellek_tukendi():
+    from .. import sistem
+    b = sistem.bos_bellek_mb()
+    return b is not None and b < DURDUR_BOS_MB
+
+
 def oncelik_oneki():
-    """Düşük öncelik: nice -n 15 + ionice -c 3 (varsa)."""
+    """Düşük öncelik komut öneki (Linux: nice 15 + disk idle, varsa; Windows: [] — creationflags ayrı)."""
     global _ONCE
     if _ONCE is None:
-        o = []
-        if shutil.which("nice"):
-            o += ["nice", "-n", "15"]
-        if shutil.which("ionice"):
-            o += ["ionice", "-c", "3"]
-        _ONCE = o
+        from .. import sistem
+        _ONCE = sistem.agir_is_oneki(15)        # bellek biterse çekirdek önce bunu kapatır, masaüstünü değil
     return list(_ONCE)
 
 
 def _rss_mb(pid):
     """Sürecin ve çocuklarının RSS toplamı (MB)."""
-    top = 0
-    if os.name == "nt":
-        try:
-            import psutil
-            p = psutil.Process(int(pid))
-            return (p.memory_info().rss + sum(c.memory_info().rss for c in p.children(recursive=True))) / 1048576
-        except Exception:
-            return 0.0
-    try:
-        for d in os.listdir("/proc"):
-            if not d.isdigit():
-                continue
-            try:
-                with open(f"/proc/{d}/stat") as f:
-                    st = f.read().rsplit(")", 1)[1].split()
-                ppid = int(st[1])
-                if int(d) != pid and ppid != pid:
-                    continue
-                with open(f"/proc/{d}/statm") as f:
-                    top += int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
-            except (OSError, IndexError, ValueError):
-                continue
-    except OSError:
-        pass
-    return top / 1048576
+    from .. import sistem
+    return sistem.surec_rss_mb(pid, cocuklarla=True)
 
 
 class Sonuc:
@@ -148,7 +198,7 @@ def calistir(komut, timeout=None, rss_mb=None, ikili=False):
 
     def izle():
         while not durum["dur"] and p.poll() is None:
-            if _rss_mb(p.pid) > limit:
+            if _rss_mb(p.pid) > limit or _bellek_tukendi():
                 durum["bellek"] = True
                 p.kill()
                 log(f"hata: bellek — {cmd[len(oncelik_oneki()):][0]} RSS > {limit} MB, öldürüldü")
@@ -221,14 +271,17 @@ def ffmpeg_calistir(args, ad, toplam_sn=None, ilerle=None):
     komut = oncelik_oneki() + ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "warning", "-progress", "pipe:1", "-nostats"] + girdi
     log(f"[{ad}] " + " ".join(komut))
     t0 = time.time()
-    p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1, **oturum_ayari())
     durum = {"bellek": False, "dur": False, "tepe": 0.0}
+    iptal_bitti = threading.Event()
+    if getattr(_IPTAL, "o", None) is not None:
+        _iptal_bekci(p, iptal_bitti)
 
     def izle():
         while not durum["dur"] and p.poll() is None:
             r = _rss_mb(p.pid)
             durum["tepe"] = max(durum["tepe"], r)
-            if r > RSS_LIMIT_MB:
+            if r > RSS_LIMIT_MB or _bellek_tukendi():
                 durum["bellek"] = True
                 p.kill()
                 return
@@ -245,12 +298,14 @@ def ffmpeg_calistir(args, ad, toplam_sn=None, ilerle=None):
                 pass
     p.wait()
     durum["dur"] = True
+    iptal_bitti.set()
     th.join(2)
+    iptal_kontrol()
     if hata:
         log(f"[{ad}] ffmpeg: " + " | ".join(h.strip() for h in hata[-15:]))
     log(f"[{ad}] bitti kod={p.returncode} {time.time()-t0:.1f}s tepe_rss={durum['tepe']:.0f}MB")
     if durum["bellek"]:
-        log(f"[{ad}] hata: bellek (RSS > {RSS_LIMIT_MB} MB, öldürüldü)")
-        raise RuntimeError(f"hata: bellek ({ad}) RSS {RSS_LIMIT_MB} MB tavanını aştı")
+        log(f"[{ad}] hata: bellek (RSS > {RSS_LIMIT_MB} MB ya da boş bellek < {DURDUR_BOS_MB} MB, öldürüldü)")
+        raise RuntimeError(f"hata: bellek ({ad}) yetersiz")
     if p.returncode != 0:
         raise RuntimeError(f"ffmpeg ({ad}) hata kodu {p.returncode}: " + " ".join(h.strip() for h in hata[-3:])[:300])

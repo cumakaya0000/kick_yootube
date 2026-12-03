@@ -21,6 +21,7 @@ import traceback
 from pathlib import Path
 
 from . import durum as dr
+from . import sistem
 from .kick_api import KOD, KOK
 
 log = logging.getLogger("uretim_kancasi")
@@ -31,20 +32,7 @@ _kilit = threading.Lock()
 _isci = None
 
 
-def _silindi_mi(klasor):
-    try:
-        k = Path(klasor)
-        yol = KOK / "data" / "silinen_olaylar.jsonl"
-        no = int(k.name.split("_", 1)[0])
-        return any((lambda x: x.get("tarih") == k.parent.name and int(x.get("no", -1)) == no)(json.loads(s))
-                   for s in yol.read_text(encoding="utf-8").splitlines() if s.strip())
-    except (OSError, ValueError, TypeError):
-        return False
-
-
 def _durum_yaz(klasor, asama, **alanlar):
-    if _silindi_mi(klasor):
-        return
     yol = Path(klasor) / KANCA_DOSYASI
     d = dr.json_oku(yol)
     d = d if isinstance(d, dict) else {}
@@ -61,7 +49,8 @@ def kanca_durumu(klasor):
 
 
 def _cagir(modul, fonksiyon, klasor, asama):
-    klasor = Path(klasor)
+    from .olaylar import guncel_klasor
+    klasor = guncel_klasor(klasor)      # sırada beklerken yeniden adlandırılmış olabilir
     _durum_yaz(klasor, asama, durum="calisiyor", baslangic=time.time(), bitis=None, mesaj="", pid=os.getpid())
     try:
         m = importlib.import_module(modul)
@@ -92,9 +81,6 @@ def _isci_dongusu():
         except Exception:
             log.exception("üretim işçisi hatası")
         finally:
-            if _silindi_mi(klasor):
-                import shutil
-                shutil.rmtree(klasor, ignore_errors=True)
             with _kilit:
                 _bekleyen.discard(str(klasor))
 
@@ -104,8 +90,6 @@ def doldur_siraya_ekle(klasor):
     Hemen döner. Dönüş: True (eklendi) / False (zaten sırada)."""
     global _isci
     klasor = str(klasor)
-    if _silindi_mi(klasor):
-        return False
     with _kilit:
         if klasor in _bekleyen:
             return False
@@ -127,20 +111,42 @@ def kesit_baslat(klasor):
     """kesit_isle'yi ayrı süreçte (setsid; arayüz kapansa da biter) başlatır. Dönüş: pid. Hemen döner."""
     klasor = Path(klasor)
     k = kanca_durumu(klasor).get("kesit", {})
-    if k.get("durum") == "calisiyor" and k.get("pid") and _surec_var_mi(k["pid"]):
+    if k.get("durum") == "calisiyor" and k.get("pid") and sistem.surec_canli_mi(k["pid"]):
         return k["pid"]
     _durum_yaz(klasor, "kesit", durum="bekliyor", baslangic=time.time(), bitis=None, mesaj="Başlatılıyor.")
-    py = (KOD / ".venv" / "Scripts" / "python.exe" if os.name == "nt"
-          else KOD / ".venv" / "bin" / "python")
     (KOK / "logs").mkdir(exist_ok=True)
     cikti = open(KOK / "logs" / "kesit_isle.log", "ab")
     try:
-        pr = subprocess.Popen([str(py if py.exists() else sys.executable), "-m", "olayani.uretim_kancasi", "kesit",
+        pr = subprocess.Popen([sistem.python_yolu(KOD), "-m", "olayani.uretim_kancasi", "kesit",
                                str(klasor)], cwd=KOD, stdout=cikti, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                              start_new_session=True, env={**os.environ, "OLAYANI_KOK": str(KOK)})
+                              **sistem.yeni_oturum_ayari(), env={**os.environ, "OLAYANI_KOK": str(KOK)})
     finally:
         cikti.close()
     return pr.pid
+
+
+def kesit_hazir(klasor):
+    """Kesit + medya zinciri bitince çağrılır (kesit/motor.py): (1) video değeri değerlendirmesini ayrı süreçte başlatır
+    (servis.video_degeri_hesapla, zaten çalışıyorsa yenisini açmaz; olayın günü), (2) config oto_edit.otomatik true ise
+    medya.oto_edit.kuyruk_girisi(klasor). Hiçbir hata çağıranı bozmaz. -> {'degerlendirme': pid|None, 'oto_edit': durum|None}"""
+    klasor = Path(klasor)
+    sonuc = {"degerlendirme": None, "oto_edit": None}
+    try:
+        from . import servis
+        a = (servis.ayar_oku().get("analiz") or {})
+        if a.get("llm_kullan", True) is not None and (klasor / "kesit.mp4").is_file():
+            sonuc["degerlendirme"] = servis.video_degeri_hesapla(klasor.parent.name)
+    except Exception as e:
+        log.warning("video değeri başlatılamadı (%s): %s", klasor.name, e)
+    try:
+        from .kick_api import ayar_oku
+        if (ayar_oku().get("oto_edit") or {}).get("otomatik"):
+            from .medya import oto_edit
+            sonuc["oto_edit"] = (oto_edit.kuyruk_girisi(klasor) or {}).get("durum")
+    except Exception as e:
+        log.warning("oto edit başlatılamadı (%s): %s", klasor.name, e)
+    _durum_yaz(klasor, "kesit_hazir", durum="bitti", bitis=time.time(), sonuc=sonuc)
+    return sonuc
 
 
 def _taze(klasor, ad, sn=600):
@@ -153,20 +159,10 @@ def _taze(klasor, ad, sn=600):
 def calisiyor_mu(klasor, asama):
     k = kanca_durumu(klasor).get(asama, {})
     if k.get("durum") == "calisiyor":
-        return bool(k.get("pid")) and _surec_var_mi(k["pid"])
+        return bool(k.get("pid")) and sistem.surec_canli_mi(k["pid"])
     if k.get("durum") == "bekliyor":
         return str(klasor) in _bekleyen or _taze(klasor, KANCA_DOSYASI)
     return False
-
-
-def _surec_var_mi(pid):
-    if os.name == "nt":
-        try:
-            import psutil
-            return psutil.pid_exists(int(pid))
-        except Exception:
-            return False
-    return Path(f"/proc/{pid}").exists()
 
 
 # ------------------------------------------------------------------ dosya kontrol listesi

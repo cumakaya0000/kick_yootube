@@ -1,0 +1,109 @@
+# Olay Anı otomasyonu ayarları
+
+ag:
+  # Ağ çıkışı: otomatik (doğrudan -> Clash 127.0.0.1:7897 -> ağ geçidi:proxy_port -> eski telefon -> ek_adresler sırayla denenir,
+  # çalışan ilk seçilir) | dogrudan | proxy:<adres>   (olayani/ag.py). `mod` varsa aşağıdaki proxy_kullan yok sayılır.
+  mod: dogrudan
+  ek_adresler: []          # ör. ["http://192.168.1.5:3128"]
+  proxy_kullan: false
+  # Otomatik: proxy adresi = bu makinenin varsayılan ağ geçidi (telefon hotspot IP'si değişse de uyum sağlar).
+  proxy_otomatik: false
+  proxy_port: 1080
+  # Elle proxy: proxy_otomatik kapalıysa ya da ağ geçidi bulunamazsa bu adres kullanılır.
+  proxy: ""
+
+# Kick kullanıcı adları (kick.com/<ad>). Eklemek/çıkarmak için sadece bu listeyi düzenle.
+yayincilar:
+  - elraenn
+  - rraenee
+  - pintipanda
+  - burakoyunda
+  - eray
+  - ebonivon
+
+# Chat dinleyici (Faz 1)
+dinleyici:
+  abonelik_kontrol_sn: 300     # Kick aboneliklerini kaç sn'de bir kontrol et / eksikse yeniden ekle
+  saglik_kontrol_sn: 60        # tüneli dışarıdan kaç sn'de bir test et
+  saglik_hata_esigi: 3         # üst üste kaç başarısız testte tünel yeniden açılsın
+  ozet_sn: 60                  # log'a durum özeti aralığı
+  sessizlik_uyari_dk: 5        # yayıncı CANLI ama bu kadar dakikadır mesaj yoksa uyar
+  canli_tespit: true           # dinleyici çalışırken sıçramaları canlı bul (klasör + bildirim)
+  tespit_sn: 45                # canlı tespit kaç sn'de bir çalışsın
+  tespit_veri_saat: 3          # canlı tespit sadece son kaç saatlik veriye baksın (hız için)
+  bildirim_max_yas_sn: 300     # bundan eski olaylar için masaüstü bildirimi gönderme
+  durum_sn: 5                  # arayüz için durum dosyası kaç sn'de bir yazılsın
+
+# Sıçrama tespiti (Faz 2). İçerik filtresi YOK: sadece chat hızı (yayıncının kendi normaline göre) ve klip linki sayısı.
+tespit:
+  pencere_sn: 10          # chat hızı kaç sn'lik kayan pencereyle ölçülsün
+  taban_dk: 10            # "normal" hız, kayıtlı son kaç dakikanın ortalaması
+  taban_min_dk: 3         # normal hızı hesaplamak için en az kaç dakika kayıt gerekli
+  taban_max_geri_dk: 60   # normal hız en fazla kaç dakika geriye bakarak hesaplansın
+  taban_alt_sinir: 0.2    # normal hız bundan düşükse bu kabul edilir (msj/sn); çok sessiz chat'te 3 mesaj olay sayılmasın
+  esik_kat: 3.0           # hız normalin kaç katına çıkarsa sıçrama
+  min_mesaj: 20           # sıçrama anında pencerede en az kaç mesaj olsun
+  sogume_sn: 60           # iki sıçrama arası bundan kısaysa aynı olay sayılır
+  bosluk_sn: 60           # bu kadar süre hiç mesaj yoksa dinleyici kapalı sayılır (normal hıza katılmaz)
+  once_sn: 25             # olay penceresi: olay anından önce
+  sonra_sn: 10            # olay penceresi: olay anından sonra
+  klip_sonra_sn: 180      # klip linkleri olay anından sonra bu süreye kadar sayılır (paylaşım geç gelir)
+  klip_pencere_sn: 120    # sadece klip linkiyle sıçrama: bu süre içinde...
+  klip_esik: 2            # ...en az bu kadar klip linki paylaşılırsa (hız sıçraması olmasa da listelenir)
+
+# Video değeri puanı (TASLAK; Faz: geçmiş yayın tarama). Ağırlıklar toplamı normalize edilir; eksik bileşen yok sayılır.
+analiz:
+  agirlik:
+    chat_hiz: 20          # chat hızı normalin kaç katı
+    chat_tepki: 20        # gülme/şok/klavye/büyük harf/emote/çok kişide aynı tepki/klip
+    chat_rutin: -5        # rutin (selam/abone/bağış/!komut) oranı: düşük ağırlık (negatif = hafif düşürür)
+    ses_yukselme: 15      # yayıncı sesinde ani yükselme
+    ses_bagirma: 10       # bağırma/kahkaha göstergesi
+    ses_onset: 10         # patlama/onset
+    transkript: 0         # sonraki adım (faster-whisper)
+    llm: 0                # sonraki adım (yerel LLM ilginçlik)
+  modeller:               # yerel model kurulumu (olayani/analiz/modeller.py; python modelleri_kur.py)
+    dizin: data/modeller
+    indirme_hiz_kbs: 600  # KB/sn üst sınır (hattın yarısından az); kesit indirirken indirme duraklar
+    kesitte_duraklat: true
+  whisper:                # olayani/analiz/transkript.py
+    hesap: int8_float16   # int8_float16 (GPU) | int8
+    dil: tr
+    beam: 1
+  llm:                    # olayani/analiz/llm.py (llama.cpp, Gemma 3 4B Q4_K_M)
+    ctx: 4096
+    gpu_katman: 99
+    sicaklik: 0.2
+  etiketten_ogren:        # yer tutucu: data/etiketler.jsonl'den ağırlık ayarı (henüz uygulanmaz)
+    aktif: false
+    min_etiket: 30
+gorsel:
+  nick_maske: false
+# Veri/indirme sınırları tek anahtarla: kapalıyken (varsayılan) kesit saatlik/günlük sınırı, geçmiş tarama günlük MB'ı ve önizleme
+# günlük veri sınırı uygulanmaz (sayaçlar sürer). 403/429 beklemesi, tek indirme, disk<2GB ve artan bekleme hep sürer.
+sinirlar:
+  acik: false
+kesit:
+  acik: true
+  yayincilar:
+    elraenn: true
+    rraenee: true
+    pintipanda: true
+    burakoyunda: true
+    eray: true
+    ebonivon: true
+  on_pay_sn: 24
+  son_pay_sn: 4
+  min_sure_sn: 20
+  max_sure_sn: 45
+  genis_on_sn: 63
+  genis_son_sn: 30
+  isaret_esigi: 20
+  kalite: en_yuksek
+  saatlik_sinir: 20
+  hiz_siniri_kbps: 0
+  izleyici_klipleri: true
+  baslama_gecikmesi_sn: 10
+  gunluk_sinir_mb: 3000
+bildirim:
+  kesit_hazir: true

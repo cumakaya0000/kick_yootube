@@ -17,8 +17,10 @@ def _esik(s, ad):
 
 def test_on_bolum(ayar):
     p, s, q = ayar
-    assert list(s.nav) == ["yayincilar", "tespit", "kesit", "onizleme", "gorseller", "bildirimler", "indirme", "baslangic", "ag", "tunel"]
-    assert [b.text().strip() for b in s.nav.values()] == ["Yayıncılar", "Tespit", "Kesit", "Önizleme", "Görseller", "Bildirimler", "İndirme klasörleri", "Başlangıç", "Ağ", "Webhook / Tünel"]
+    assert list(s.nav) == ["yayincilar", "tespit", "kesit", "onizleme", "gorseller", "bildirimler", "indirme", "baslangic", "ag", "tunel",
+                         "baglanti", "kick", "sinirlar", "youtube", "gecmis", "kayit", "oto_edit", "hakkinda_b"]       # v3: 6 yeni bölüm + 3 Aralık: Kick, Sınırlar
+    assert [b.text().strip() for b in s.nav.values()] == ["Yayıncılar", "Tespit", "Kesit", "Önizleme", "Görseller", "Bildirimler", "İndirme klasörleri", "Başlangıç", "Ağ", "Tünel ayrıntıları",
+                                                         "Bağlantı", "Kick", "Sınırlar", "YouTube", "Geçmiş", "Kayıt", "Oto edit", "Hakkında"]
     for slug in s.nav:
         s.git(slug); q.wait(100)
         assert s.nav[slug].isChecked() and s.yigin.currentIndex() == list(s.nav).index(slug)
@@ -106,10 +108,11 @@ def test_yayinci_ekle_sahte_dogrulama(ayar, f2, gercek_kok):
     p, s, q = ayar
     s.git("yayincilar")
     s.yay_giris.setText("https://kick.com/YeniKanal"); s.yay_ekle_d.click()
+    q.waitUntil(lambda: s.yay_onay.isVisibleTo(s), timeout=8000); s.yay_onay_ekle.click()          # 3 Aralık: önce avatar+ad onayı
     q.waitUntil(lambda: "yenikanal" in gercek_kok.sv.ayarlari_oku().yayincilar, timeout=8000)
     assert f2.cagri("yayinci_dogrula")[0][1][0].lower().endswith("yenikanal")
     q.waitUntil(lambda: "yenikanal" in s._yay_slug, timeout=6000)
-    assert s.yay_giris.text() == "" and s.yay_giris.isEnabled()
+    assert s.yay_giris.text() == "" and s.yay_giris.isEnabled() and not s.yay_onay.isVisibleTo(s)
     assert "yenikanal" in (gercek_kok.root / "config.yaml").read_text(encoding="utf-8")
 
 

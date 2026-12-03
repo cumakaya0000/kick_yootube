@@ -74,7 +74,7 @@ def test_yeniden_baslatma_bayragi(kok, monkeypatch):
     assert sv.ayarlari_kaydet(tespit={"esik_kat": 5}).yeniden_baslatma_gerekli is False
     assert sv.ayarlari_kaydet(proxy="http://1.2.3.4:8080").yeniden_baslatma_gerekli is True
     assert sv.ayarlari_kaydet(proxy_kullan=True).yeniden_baslatma_gerekli is True
-    assert sv.ayarlari_kaydet(yayincilar=["tstyay"]).yeniden_baslatma_gerekli is True
+    assert sv.ayarlari_kaydet(yayincilar=["tstyay"]).yeniden_baslatma_gerekli is False   # çalışan dinleyici listeyi kendisi görür
     assert sv.ayarlari_kaydet(dinleyici={"tespit_sn": 90}).yeniden_baslatma_gerekli is True
     assert sv.tespit_ayarla({"esik_kat": 6}).yeniden_baslatma_gerekli is False
 

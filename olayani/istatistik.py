@@ -13,6 +13,7 @@ from calendar import timegm
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import saglam
 from .kick_api import KOK
 from .tespit import TR
 
@@ -56,7 +57,7 @@ def _kaydet(zorla=False):
     _son_yazma = time.time()
     try:
         ONBELLEK.parent.mkdir(parents=True, exist_ok=True)
-        gecici = ONBELLEK.with_name(f"istatistik.json.{os.getpid()}.tmp")
+        gecici = saglam.gecici_ad(ONBELLEK)
         gecici.write_text(json.dumps(_bellek), encoding="utf-8")
         os.replace(gecici, ONBELLEK)
     except OSError:

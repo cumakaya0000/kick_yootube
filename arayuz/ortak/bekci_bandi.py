@@ -28,3 +28,12 @@ class BekciBandi(QFrame):
         self.dugme.setEnabled(False); self.kopru.bekci_yeniden_ac()
         from PySide6.QtCore import QTimer
         t = QTimer(self); t.setSingleShot(True); t.timeout.connect(lambda: self.dugme.setEnabled(True)); t.start(1500)
+
+
+def bekci_al(pencere, kopru):
+    """Pencerenin üst katmanında TEK ortak bekçi bandı (yerleşimi itmez); katman yoksa None (çağıran kendi yerleşimine koyar)."""
+    k = getattr(pencere, "ust_katman", None)
+    if k is None: return None
+    if k._bekci is None:
+        k._bekci = BekciBandi(kopru, k.kart); k.ekle(k._bekci)
+    return k._bekci

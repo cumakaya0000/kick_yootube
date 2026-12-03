@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kabuk:
+    name: kur.sh denetimi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n paket/linux/kur.sh && shellcheck -S warning paket/linux/kur.sh
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            py: .venv/bin/python
+          - os: windows-latest
+            py: .venv/Scripts/python
+    env:
+      QT_QPA_PLATFORM: offscreen
+      OLAYANI_GIZLI_DEPO: dosya
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux sistem kütüphaneleri (Qt offscreen, libmpv, ffmpeg)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3 xvfb libmpv2 ffmpeg libpango-1.0-0 libpangoft2-1.0-0 libglib2.0-0 fonts-dejavu-core
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Sanal ortam ve bağımlılıklar
+        run: |
+          uv venv .venv
+          uv pip install --python .venv --requirements requirements.txt pytest pytest-qt
+
+      - name: Platform katmanı duman testi
+        run: ${{ matrix.py }} -m olayani.sistem --duman
+
+      - name: Ağsız testler (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ${{ matrix.py }} -m pytest tests -m "not ag" -p no:cacheprovider -q
+
+      - name: Ağsız testler (Windows)
+        if: runner.os == 'Windows'
+        run: ${{ matrix.py }} -m pytest tests -m "not ag" -p no:cacheprovider -q

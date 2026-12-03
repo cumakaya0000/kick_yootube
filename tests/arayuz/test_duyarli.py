@@ -9,8 +9,10 @@ from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (QAbstractScrollArea, QComboBox, QLabel, QLineEdit, QPushButton, QScrollArea, QWidget)
 
 BOYUTLAR = [(1280, 720), (1024, 640), (800, 600)]
-GORSEL = Path("/tmp/claude-1000/-home-birdost-Desktop-PROJELER-Olay-Ani-otomasyon/20dc8bb9-1406-4ca4-a471-4996ad763c8f/scratchpad/duyarli2")
-AYAR_BOLUMLERI = ["yayincilar", "tespit", "kesit", "onizleme", "gorseller", "bildirimler", "indirme", "baslangic", "ag", "tunel"]
+import os
+import tempfile
+GORSEL = Path(os.environ.get("OLAYANI_TEST_GORSEL") or tempfile.gettempdir()) / "olayani_test_gorsel" / "duyarli"
+AYAR_BOLUMLERI = ["yayincilar", "tespit", "kesit", "onizleme", "gorseller", "bildirimler", "indirme", "baslangic", "ag", "tunel", "baglanti", "kick", "sinirlar"]
 EKRANLAR = ["ana", "yayinci", "olaylar", "olay_detay"] + [f"ayarlar_{b}" for b in AYAR_BOLUMLERI]
 
 
@@ -107,7 +109,7 @@ def tara(p):
 def tara_ust(p):
     s = []
     cipler = [c for c in p.cipler.values() if c.isVisibleTo(p)]
-    onceki = 0; solu = _r(p.baslik, p).right()
+    onceki = 0; solu = max((_r(w, p).right() for w in (p.baslik, p.yol_et) if w.isVisibleTo(p)), default=0)     # gizli başlık yer tutmaz
     for c in sorted(cipler, key=lambda c: _r(c, p).left()):
         r = _r(c, p)
         if r.right() > p.width(): s.append(f"cip {c.kisim} pencere disi")

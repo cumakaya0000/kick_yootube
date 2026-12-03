@@ -1,5 +1,5 @@
 """Yerel analiz modellerini kurar (tek komut, tekrar çalıştırılabilir, kaldığı yerden devam eder).
-Kullanım:  ionice -c3 nice -n19 .venv/bin/python modelleri_kur.py [--pip-yok]"""
+Kullanım:  python modelleri_kur.py [--pip-yok]"""
 import sys
 
 from olayani.analiz import modeller

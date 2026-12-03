@@ -2,50 +2,59 @@
 
 ag.mod: "otomatik" (varsayılan) | "dogrudan" | "proxy:<adres>". Eski anahtar (mod yoksa): proxy_kullan=false -> dogrudan, true -> otomatik.
 Otomatik: adaylar sırayla gerçek bir HTTPS isteğiyle (kısa zaman aşımı, ortam proxy değişkenleri YOK SAYILARAK) denenir:
-  [doğrudan, Clash 127.0.0.1:7897, ağ geçidi:proxy_port(1080), eski 10.29.255.240:1080, ag.ek_adresler...]
+  [doğrudan, Clash 127.0.0.1:7897, ağ geçidi:proxy_port(1080), config ag.proxy (kullanıcının sabit proxy'si), ag.ek_adresler...]
 Çalışan ilk aday seçilir ve önbelleğe alınır. Bağlantı hatasında (tazele()) ya da ağ geçidi/arayüz değişince yeniden seçilir
-(en fazla 30 sn'de bir). Seçim değişince log'a tek satır. Geçit /proc/net/route'tan okunur (sudo yok)."""
+(en fazla 30 sn'de bir). Seçim değişince log'a tek satır. Geçit Linux'ta çekirdek rota tablosundan, Windows'ta `route print` çıktısından okunur (sudo yok)."""
 import logging
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 
 import requests
 
 log = logging.getLogger("olayani.ag")
-ROTA_DOSYASI = "/proc/net/route"
+ROTA_DOSYASI = os.path.join(os.sep, "proc", "net", "route")      # yalnız Linux (Windows: route print)
+WINDOWS = sys.platform.startswith("win")
 ONBELLEK_SN = 30
 YENIDEN_SECIM_SN = 30
 DENEME_URL = "https://api.kick.com/"
 CLASH = "http://127.0.0.1:7897"
-ESKI_TELEFON = "http://10.29.255.240:1080"
+# Çıkışı yalnız bu modül seçer. curl_cffi (yt-dlp, Kick listesi) proxy="" verilse bile ortam değişkenini kullanır; ağ değişince
+# kapanan proxy'ye takılmasın diye ortamdan kaldırılır.
+for _k in [k for k in os.environ if k.lower() in ("http_proxy", "https_proxy", "all_proxy")]:
+    os.environ.pop(_k, None)
 _kilit = threading.Lock()
 _secim_kilit = threading.Lock()
 _onbellek = {"zaman": 0.0, "gecit": None}
 _sec = {"url": None, "ad": None, "zaman": 0.0, "imza": None, "zorla": False, "var": False}
 
 
+def gecit_windows_ayristir(metin):
+    """`route print -4` çıktısından en düşük metrikli varsayılan ağ geçidi (str) ya da None."""
+    adaylar = []
+    for satir in (metin or "").splitlines():
+        k = satir.split()
+        if len(k) >= 5 and k[0] == "0.0.0.0" and k[1] == "0.0.0.0":
+            try:
+                socket.inet_aton(k[2])
+                adaylar.append((int(k[4]), k[2]))
+            except (OSError, ValueError):
+                continue                                    # "On-link" vb.
+    return min(adaylar)[1] if adaylar else None
+
+
 def gecit_oku(yol=None):
     """Varsayılan ağ geçidi IPv4 (en düşük metrikli 0.0.0.0/0 rotası) ya da None. Önbelleksiz."""
-    if os.name == "nt" and yol is None:
+    if yol is None and WINDOWS:
         try:
-            r = subprocess.run(["route", "print", "-4"], capture_output=True, text=True,
-                               errors="ignore", timeout=5, check=False)
+            r = subprocess.run(["route", "print", "-4", "0.0.0.0"], capture_output=True, text=True, timeout=5,
+                               creationflags=0x08000000)
+            return gecit_windows_ayristir(r.stdout)
         except (OSError, subprocess.SubprocessError):
             return None
-        adaylar = []
-        for satir in r.stdout.splitlines():
-            k = satir.split()
-            if len(k) >= 5 and k[0] == "0.0.0.0" and k[1] == "0.0.0.0":
-                try:
-                    ag = socket.inet_aton(k[2])
-                    metric = int(k[4])
-                    adaylar.append((metric, socket.inet_ntoa(ag)))
-                except (OSError, ValueError):
-                    continue
-        return min(adaylar)[1] if adaylar else None
     try:
         with open(yol or ROTA_DOSYASI, encoding="ascii", errors="ignore") as f:
             satirlar = f.read().splitlines()[1:]
@@ -92,8 +101,8 @@ def _ayar(ayar=None):
 
 def _imza():
     """(varsayılan rota arayüzü, ağ geçidi): değişirse yeniden seçim."""
-    if os.name == "nt":
-        return ("windows-route", gecit())
+    if WINDOWS:
+        return (None, gecit())
     try:
         with open(ROTA_DOSYASI, encoding="ascii", errors="ignore") as f:
             for satir in f.read().splitlines()[1:]:
@@ -133,7 +142,9 @@ def adaylar(ayar=None):
     g = gecit(True)
     if g:
         out.append(("telefon", f"http://{g}:{int(a.get('proxy_port') or 1080)}"))
-    out.append(("eski_telefon", ESKI_TELEFON))
+    if a.get("proxy"):          # config.yaml ag.proxy: kullanıcının bilinen sabit proxy'si (kodda sabit adres YOK)
+        p = str(a["proxy"])
+        out.append(("eski_telefon", p if "://" in p else "http://" + p))
     for e in (a.get("ek_adresler") or []):
         if e:
             out.append(("ek", str(e) if "://" in str(e) else "http://" + str(e)))
@@ -263,29 +274,12 @@ class ProxyOturum(requests.Session):
         onceki = self._guncelle()
         try:
             return super().request(*a, **k)
-        except (requests.ConnectionError, requests.Timeout) as ilk_hata:
+        except (requests.ConnectionError, requests.Timeout):
             tazele()
             yeni = self._guncelle()
             if yeni != onceki:
-                try:
-                    return super().request(*a, **k)
-                except (requests.ConnectionError, requests.Timeout):
-                    pass
-            ayar = self._ayar_ver() if self._ayar_ver else None
-            if mod(ayar)[0] == "otomatik":
-                secili_ad, secili_url = secili(ayar)
-                for ad, url in adaylar(ayar):
-                    if (ad, url) == (secili_ad, secili_url):
-                        continue
-                    self.proxies = {"http": url, "https": url} if url else {}
-                    try:
-                        yanit = super().request(*a, **k)
-                        log.warning("hedefe özel ağ rotası kullanıldı: %s", ad)
-                        return yanit
-                    except (requests.ConnectionError, requests.Timeout):
-                        continue
-            self._guncelle()
-            raise ilk_hata
+                return super().request(*a, **k)
+            raise
 
 
 def oturum():

@@ -43,7 +43,7 @@ KART_TAM_MAX = 400_000
 KART_BAYT_ORTALAMA = 38_000   # ölçüm: 24 KB Range + 14 KB playlist
 DETAY_MB_SAAT = 324.0         # ölçüm: 360p30, ~5,4 MB/dk
 PTS_KAYMA = 0.033             # Kick/IVS parça PTS'i = oturum süresi + 0,033 sn
-ATLAMA_PAYI_SN = 25.0
+ATLAMA_PAYI_SN = 4.0
 TR = timezone(timedelta(hours=3))
 
 
@@ -98,22 +98,9 @@ def _log_kur():
 
 
 def rss_mb(pid="self"):
-    """Süreç RSS'i (MB), /proc/<pid>/status VmRSS. Okunamazsa 0."""
-    if os.name == "nt":
-        try:
-            import psutil
-            p = psutil.Process() if pid == "self" else psutil.Process(int(pid))
-            return p.memory_info().rss / 1048576
-        except Exception:
-            return 0.0
-    try:
-        with open(f"/proc/{pid}/status") as f:
-            for satir in f:
-                if satir.startswith("VmRSS:"):
-                    return int(satir.split()[1]) / 1024.0
-    except (OSError, ValueError, IndexError):
-        pass
-    return 0.0
+    """Süreç RSS'i (MB; Linux VmRSS, Windows psutil/ctypes). Okunamazsa 0."""
+    from . import sistem
+    return sistem.surec_rss_mb(pid)
 
 
 # ------------------------------------------------------------------------------------------------ ayar
@@ -122,7 +109,8 @@ def _oncelik_onek():
         from .oncelik import onek
         return onek()
     except Exception:
-        return ["nice", "-n", "15"]
+        from . import sistem
+        return sistem.dusuk_oncelik_oneki(15)
 
 
 def ayar_dogrula(d):
@@ -434,25 +422,11 @@ class Vekil:
                     return self._hata(c, 502)
                 c.sendall(yanit)                    # 200 Connection established
             else:
-                infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-                adresler = [x[4][0] for x in infos]
+                adresler = [x[4][0] for x in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
                 if not adresler or any(self._ozel_ip(a) for a in adresler):
                     log.warning("özel/loopback adrese çözülen alan reddedildi: %s", host[:60])
                     return self._hata(c, 403)
-                # IPv4 adreslerini öne alarak sırayla bağlanmayı dene
-                sirali_adresler = sorted(set(adresler), key=lambda ip: 1 if ":" in ip else 0)
-                u = None
-                son_hata = None
-                for hedef_ip in sirali_adresler:
-                    try:
-                        u = socket.create_connection((hedef_ip, 443), timeout=15)
-                        break
-                    except OSError as e:
-                        son_hata = e
-                        continue
-                if not u:
-                    log.warning("hedefe bağlanılamadı (%s): %s", host[:60], son_hata)
-                    return self._hata(c, 502)
+                u = socket.create_connection((adresler[0], 443), timeout=20)     # çözülen IP'ye bağlan (DNS değişimi yok)
                 c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
             with self._acik_k:
                 self._acik.add(u)
@@ -549,7 +523,7 @@ def playlist_coz(metin):
 class _Kanal:
     def __init__(self, slug):
         self.slug = slug
-        self.url360 = self.url160 = self.url720 = self.url1080 = ""
+        self.url360 = self.url160 = ""
         self.alinma = 0.0
         self.pts_pdt_farki = None
         self.pdt_ilk = 0.0
@@ -657,7 +631,8 @@ class Yonetici:
             yeni = ayar_oku()
             if yeni != self.ayar:
                 self.ayar = yeni
-            self.sayac.sinir_bayt = int(yeni["gunluk_sinir_mb"] * 1e6) if yeni["gunluk_sinir_mb"] else 0
+            from . import sinirlar
+            self.sayac.sinir_bayt = int(yeni["gunluk_sinir_mb"] * 1e6) if (yeni["gunluk_sinir_mb"] and sinirlar.acik()) else 0
 
     def kanal(self, slug):
         slug = (slug or "").lower()
@@ -742,10 +717,9 @@ class Yonetici:
         return r
 
     def _cikar(self, k, vekil):
-        """yt-dlp ile medya playlist adreslerini çıkarır; detay video için HD varyantlar saklanır."""
+        """yt-dlp ile 360p/160p medya playlist adreslerini çıkarır (vekil: bayt sayacı)."""
         if self.sahte:
             k.url360, k.url160, k.alinma, k.pts_pdt_farki = "sahte://360", "sahte://160", time.time(), 0.0
-            k.url720 = k.url1080 = "sahte://1080"
             return
         import yt_dlp
         o = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 30, "retries": 1,
@@ -761,20 +735,19 @@ class Yonetici:
         u = {}
         for x in (info or {}).get("formats") or []:
             h, url = x.get("height"), x.get("url") or ""
-            if h in (160, 360, 720, 1080) and "m3u8" in str(x.get("protocol")) and url_izinli(url) and h not in u:
+            if h in (160, 360) and "m3u8" in str(x.get("protocol")) and url_izinli(url) and h not in u:
                 u[h] = url
-        if not any(h in u for h in (720, 1080)):
-            raise RuntimeError("Yayında en az 720p HD akış bulunamadı.")
-        k.url360, k.url160 = u.get(360, ""), u.get(160, "")
-        k.url720, k.url1080, k.alinma = u.get(720, ""), u.get(1080, ""), time.time()
+        if 360 not in u:
+            raise RuntimeError("360p akış bulunamadı.")
+        k.url360, k.url160, k.alinma = u[360], u.get(160, ""), time.time()
 
     def adres_hazirla(self, slug, zorla=False):
         k = self.kanal(slug)
         with k.kilit:
             if k.engel_bitis > time.time():
                 raise _Engel("Kick engeli sürüyor")
-            if zorla or not (k.url1080 or k.url720) or time.time() - k.alinma > ADRES_OMUR_SN:
-                eski = k.url1080 or k.url720
+            if zorla or not k.url360 or time.time() - k.alinma > ADRES_OMUR_SN:
+                eski = k.url360
                 try:
                     self._cikar(k, self.video_vekil)
                     k.ardisik_hata = 0
@@ -784,7 +757,7 @@ class Yonetici:
                 except Exception as e:
                     self._hata_yaz(k, e)
                     raise RuntimeError(k.hata) from None
-                if eski and eski != (k.url1080 or k.url720):
+                if eski and eski != k.url360:
                     olay("adres_degisti", kanal=k.slug)
             return k
 
@@ -857,7 +830,7 @@ class Yonetici:
 
     @staticmethod
     def _jpeg(veri):
-        """MPEG-TS baytlarından ilk anahtar kareyi JPEG'e çevirir; eksik/bozuksa None. nice 15 + ionice idle, tek iş parçacığı,
+        """MPEG-TS baytlarından ilk anahtar kareyi JPEG'e çevirir; eksik/bozuksa None. düşük öncelik, tek iş parçacığı,
         donanım hızlandırma YOK (tek kare için CPU daha ucuz). Kare bellekte tutulmaz: çağıran dosyaya yazıp bırakır."""
         try:
             p = subprocess.run(_oncelik_onek() + ["ffmpeg", "-v", "error", "-xerror", "-threads", "1", "-filter_threads", "1", "-skip_frame", "nokey",
@@ -1010,7 +983,7 @@ class Yonetici:
                     "chat_kaymasi_sn": 0.0, "chat_gecikmesi_sn": self.chat_gecikmesi(k)}
         pdt = float(time_pos) + fark
         ham = time.time() + self.saat.deger - pdt
-        if ham < -60.0 or ham > 300.0:      # eşleme tutmuyor (rebase-start-time=no kullanılmıyor ya da yayın yeniden başladı)
+        if ham < -3.0 or ham > 180.0:      # eşleme tutmuyor (rebase-start-time=no kullanılmıyor ya da yayın yeniden başladı)
             log.warning("konum eşlemesi tutarsız (%s): time_pos=%.1f fark=%.1f ham_geride=%.1f", slug, float(time_pos), fark, ham)
             return {"gecerli": False, "oynatilan_pdt": pdt, "canli_geride_sn": 0.0, "en_dusuk_geride_sn": 0.0, "atla": False,
                     "chat_kaymasi_sn": 0.0, "chat_gecikmesi_sn": self.chat_gecikmesi(k), "geride_ham_sn": round(ham, 1)}
@@ -1154,7 +1127,7 @@ def kart_kare(kanal):
             "canli": y.canli_mi(k.slug), "son_kapak_yol": kapak, "son_yayin_bitis": bitis}
 
 
-def adresi(kanal, zorla=False, kalite=1080):
+def adresi(kanal, zorla=False):
     """Video oturumu bilgisi (ENGELLEYEBİLİR: ilk çağrıda yt-dlp ~2-30 sn; arayüz iş parçacığından çağırsın).
     Hata: RuntimeError(Türkçe mesaj). -> {url, gecerli_bitis, pdt_ilk, pts_pdt_farki, saat_farki_sn, hedef_sn, sahte, mpv}."""
     y = _yon()
@@ -1171,12 +1144,7 @@ def adresi(kanal, zorla=False, kalite=1080):
         k.pts_pdt_farki, k.pdt_ilk = pdt0, pdt0
         url = f"av://lavfi:testsrc2=size=640x360:rate=30,format=yuv420p"
     else:
-        kalite = int(kalite) if str(kalite).isdigit() else 1080
-        if kalite not in (720, 1080): kalite = 1080
-        url = k.url720 if kalite == 720 else k.url1080
-        if not url: url = k.url720
-        if not url: raise RuntimeError("Bu yayında 720p veya 1080p HD akış bulunmuyor.")
-        r = y._al(y.video_vekil, url, k)
+        r = y._al(y.video_vekil, k.url360, k)
         _kontrol(r)
         pl = playlist_coz(r.text)
         if pl["pts_pdt_farki"] is None or not pl["segmentler"]:
@@ -1184,8 +1152,9 @@ def adresi(kanal, zorla=False, kalite=1080):
         k.pts_pdt_farki = pl["pts_pdt_farki"]
         s = pl["segmentler"]
         k.pdt_ilk = s[max(0, len(s) - 1)]["pdt"]
+        url = k.url360
     k.en_dusuk = None
-    return {"url": url, "kaliteler": [1080, 720] if y.sahte or k.url1080 else [720], "gecerli_bitis": k.alinma + ADRES_OMUR_SN, "pdt_ilk": float(k.pdt_ilk),
+    return {"url": url, "gecerli_bitis": k.alinma + ADRES_OMUR_SN, "pdt_ilk": float(k.pdt_ilk),
             "pts_pdt_farki": float(k.pts_pdt_farki), "saat_farki_sn": round(y.saat.deger, 2),
             "hedef_sn": 2.0, "sahte": y.sahte, "mpv": mpv_secenekleri()}
 
@@ -1195,7 +1164,7 @@ _BEYAZ = "protocol_whitelist=%{}%{}".format(len("https,tls,tcp,crypto,http"), "h
 MPV_SECENEKLERI = {
     "config": "no", "load-unsafe-playlists": "no", "input-ipc-server": "", "input-default-bindings": "no",
     "input-conf": "/dev/null", "osc": "no", "osd-level": "0", "load-scripts": "no", "ytdl": "no",
-    "profile": "low-latency", "cache": "yes", "demuxer-max-bytes": "32MiB", "demuxer-readahead-secs": "10",
+    "profile": "low-latency", "cache": "no", "demuxer-max-bytes": "4MiB", "demuxer-readahead-secs": "2",
     "demuxer-lavf-o": "live_start_index=-1," + _BEYAZ, "stream-lavf-o": _BEYAZ,
     "rebase-start-time": "no", "network-timeout": "15", "audio": "no", "mute": "yes",
     # Donanım çözme (ölçüldü, libmpv OpenGL render API + Wayland): sıfır-kopya vaapi/nvdec BU bağlamda çalışmaz (hwdec-current=no),

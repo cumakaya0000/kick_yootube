@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""kur.py'nin kurduğu her şeyi geri alır (sudo YOK). Çalıştır: .venv/bin/python kaldir.py
+"""kur.py'nin kurduğu her şeyi geri alır (sudo YOK). Çalıştır: python kaldir.py
 Proje dosyalarına, data/, output/, config.yaml'a dokunmaz."""
 import sys
 

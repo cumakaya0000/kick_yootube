@@ -34,11 +34,33 @@ def test_bos_metin_yok(pencere_yap, qtbot):
             assert not any(y.search(l.text().strip()) for y in YASAK), (ad, l.text())
 
 
+def _sabit_bugun_kaydi(kok, gun, n=7):
+    """Canlı kayıt (yayın sürerken dosya büyür) testi oynatmasın: bugünün chat kayıtları geçici kökte SABİT n satırlık kopyayla değiştirilir."""
+    import json, shutil as _sh
+    klasor = kok / "data/chat_logs"
+    sablon = next((l for f in sorted(klasor.glob("*/*.jsonl")) for l in f.read_text(encoding="utf-8").splitlines()[:1] if l.strip()), None)
+    if sablon is None:
+        return
+    import datetime as _dt
+    onceki = (_dt.date.fromisoformat(gun) - _dt.timedelta(days=1)).isoformat()      # Türkiye gününün ilk 3 saati önceki UTC dosyasındadır
+    for g in (gun, onceki):
+        for f in klasor.glob(f"*/{g}.jsonl"):
+            f.unlink()
+    (klasor / "elraenn").mkdir(parents=True, exist_ok=True)
+    satirlar = []
+    for i in range(n):
+        v = json.loads(sablon); v["mesaj_id"] = f"SABIT{i:04d}"; v["veri"]["message_id"] = f"00000000-0000-4000-8000-{i:012d}"; zt = __import__("time").strftime("%Y-%m-%dT%H:%M:%S", __import__("time").gmtime(__import__("time").time() - 30 + i)); v["alindi"] = zt + ".000+00:00"; v["kick_zaman"] = zt + "Z"; v["veri"]["created_at"] = zt + "+00:00"
+        satirlar.append(json.dumps(v, ensure_ascii=False))
+    (klasor / "elraenn" / f"{gun}.jsonl").write_text("\n".join(satirlar) + "\n", encoding="utf-8")
+
+
 def test_bugun_mesaj_sayisi_diskle_tutarli(pencere_yap, gercek_kok):
-    p = pencere_yap(); sv = gercek_kok.sv
+    sv = gercek_kok.sv; gun = __import__("time").strftime("%Y-%m-%d")      # istatistik gerçek bugünü sayar (conftest yalnız sv.bugun'u sabitler); kayıt geçici kökte sabit
+    _sabit_bugun_kaydi(gercek_kok.root, gun)
+    p = pencere_yap()
     gunluk = gercek_kok.root / "data/chat_logs"
     gercek = sum(sum(1 for s in f.read_text(encoding="utf-8").splitlines() if s.strip())
-                 for f in gunluk.glob(f"*/{__import__('time').strftime('%Y-%m-%d')}.jsonl"))
+                 for f in gunluk.glob(f"*/{gun}.jsonl"))
     ist = sv.istatistik_oku()
     if gercek == 0:
         pytest.skip("veri kopyası bugüne ait değil (kayıt başka günün)")

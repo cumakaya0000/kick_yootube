@@ -1,15 +1,14 @@
-"""Ana pencere iskeleti: varsayılan kapalı sol menü + üst çubuk (durum çipleri, zil) + sayfa yığını + uyarı bandı yuvası.
+"""Ana pencere iskeleti: sol menü (232 px) + üst çubuk (durum çipleri, zil) + sayfa yığını + uyarı bandı yuvası.
 Sayfalar: ana, yayinci (F1); olaylar, olay_detay, ayarlar (F2, yoksa yer tutucu). gezin(hedef, **param) tek yönlendirme."""
 import importlib
-import logging
 import os
 import sys
-import threading
 import time
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtNetwork import QLocalServer
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea,
                                QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget, QSizePolicy)
@@ -19,10 +18,17 @@ from .ortak import bicim as B
 from .ortak.bilesenler import (Avatar, Dugme, Elide, Rozet, Ayirac, etiket, ikon_etiketi, onay_sor)
 from .ortak.ikon import ikon, piksel
 from .ortak.calisanlar import arka_plan, hata_metni
+from .ortak import sinirlar as SN
 
 PROJE = Path(__file__).resolve().parent.parent
-SURUM = "2.0"
-log = logging.getLogger("olayani.ui")
+try:
+    from olayani import sistem as _sistem
+    SURUM = _sistem.surum() or "0.1.0"
+except Exception:
+    SURUM = "0.1.0"
+MENU_DAR = 64                       # v3: 800-1023 px pencerede yalnız ikon
+MENU_DAR_ESIK = 1024
+
 
 
 def uygulama_simgesi():
@@ -32,6 +38,12 @@ def uygulama_simgesi():
             if yol.exists(): return QIcon(str(yol))
         ic = QIcon()
     return ic
+
+def _hafif_baslat(balon=False):
+    """Hafif tepsi sürecini bağımsız başlatır (bu süreç çıkınca ölmesin). Testlerde değiştirilir."""
+    from .tepsi_hafif import uygulamayi_baslat
+    uygulamayi_baslat(["--tepside"] + (["--balon"] if balon else []))
+
 
 def tepsi_simgesi(renk):
     """Uygulama simgesi + sağ altta durum noktası."""
@@ -57,19 +69,8 @@ class YerTutucu(QWidget):
     """F2 sayfası henüz yoksa gösterilir."""
     def __init__(self, ad):
         super().__init__(); v = QVBoxLayout(self); v.setAlignment(Qt.AlignCenter); self.ad = ad
-        v.addWidget(ikon_etiketi("hourglass", 48, T.YAZI3), 0, Qt.AlignCenter)
-        t = etiket(f"{ad} sayfası hazırlanıyor", "baslik2"); t.setAlignment(Qt.AlignCenter); v.addWidget(t)
-    def baslik(self): return self.ad
-    def yol(self): return []
-    def ac(self, **p): pass
-    def gorundu(self): pass
-    def gizlendi(self): pass
-
-
-class BosSayfa(QWidget):
-    """Menü bağlantısı için boş içerik sayfası."""
-    def __init__(self, ad):
-        super().__init__(); self.ad = ad; self.setObjectName("Zemin")
+        from .ortak.bilesenler2 import BosDurum
+        v.addWidget(BosDurum("hourglass", "Bu ekran hazırlanıyor", f"{ad} ekranı henüz kurulmadı. Bir sonraki güncellemede burada olacak."))
     def baslik(self): return self.ad
     def yol(self): return []
     def ac(self, **p): pass
@@ -81,22 +82,23 @@ class BosSayfa(QWidget):
 class MenuOgesi(QPushButton):
     def __init__(self, ad, ik, kisayol, parent=None):
         super().__init__(parent); self.setFixedHeight(40); self.setCheckable(True); self.ik = ik; self.ad = ad
-        self.setCursor(Qt.PointingHandCursor); self.setFocusPolicy(Qt.TabFocus); self.rozet = 0
+        self.setCursor(Qt.PointingHandCursor); self.setFocusPolicy(Qt.TabFocus); self.rozet = 0; self.dar = False
         self.setToolTip(f"{ad}  ({kisayol})"); self.setAccessibleName(ad)
         self.setStyleSheet(f"QPushButton{{border:none; border-radius:0; background:transparent; min-height:40px; padding:0;}}"
                            f"QPushButton:hover{{background:{T.HOVER};}} QPushButton:checked{{background:{T.SECILI_RGBA};}}"
                            f"QPushButton:focus{{border:2px solid {T.SARI};}}")
     def sayi_ata(self, n): self.rozet = n; self.update()
+    def dar_ata(self, d): self.dar = bool(d); self.update()
     def paintEvent(self, e):
         super().paintEvent(e); p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         if self.isChecked(): p.fillRect(0, 0, 3, self.height(), QColor(T.MARKA))
         renk = T.YAZI if self.isChecked() else T.YAZI2
-        dar = self.width() < 100
-        ix = (self.width() - 20) // 2 if dar else 16
-        p.drawPixmap(ix, 10, piksel(self.ik, 20, renk))
-        if not dar:
-            p.setPen(QColor(renk)); p.setFont(T.font(14, 600 if self.isChecked() else 500))
-            p.drawText(QRectF(48, 0, self.width() - 100, 40), Qt.AlignVCenter | Qt.AlignLeft, self.ad)
+        if self.dar:
+            p.drawPixmap((self.width() - 20) // 2, 10, piksel(self.ik, 20, renk))
+            if self.rozet: p.setPen(Qt.NoPen); p.setBrush(QColor(T.SARI)); p.drawEllipse(QRectF(self.width() - 18, 6, 10, 10))
+            return
+        p.drawPixmap(16, 10, piksel(self.ik, 20, renk)); p.setPen(QColor(renk)); p.setFont(T.font(14, 600 if self.isChecked() else 500))
+        p.drawText(QRectF(48, 0, self.width() - 100, 40), Qt.AlignVCenter | Qt.AlignLeft, self.ad)
         if self.rozet:
             t = "99+" if self.rozet > 99 else str(self.rozet); f = T.font(11, 700); p.setFont(f); w = max(20, p.fontMetrics().horizontalAdvance(t) + 12)
             r = QRectF(self.width() - w - 14, 10, w, 20); p.setPen(Qt.NoPen); p.setBrush(QColor(T.SARI)); p.drawRoundedRect(r, 10, 10)
@@ -106,16 +108,21 @@ class MenuOgesi(QPushButton):
 class YayinciSatiri(QPushButton):
     def __init__(self, slug, parent=None):
         super().__init__(parent); self.slug = slug; self.setFixedHeight(40); self.setCursor(Qt.PointingHandCursor); self.setCheckable(True)
-        self.setFocusPolicy(Qt.TabFocus); self.canli = False; self.deger = None; self.sessiz = False
+        self.setFocusPolicy(Qt.TabFocus); self.canli = False; self.deger = None; self.sessiz = False; self.dar = False
         self.setStyleSheet(f"QPushButton{{border:none; border-radius:0; background:transparent; min-height:40px;}}"
                            f"QPushButton:hover{{background:{T.HOVER};}} QPushButton:checked{{background:{T.SECILI_RGBA};}}"
                            f"QPushButton:focus{{border:2px solid {T.SARI};}}")
         self.setToolTip(B.gosterim_adi(slug)); self.av = Avatar(slug, 28, self); self.av.move(14, 6); self.av.setAttribute(Qt.WA_TransparentForMouseEvents)
     def ayarla(self, canli, deger, sessiz=False):
         self.canli, self.deger, self.sessiz = canli, deger, sessiz; self.update()
+    def dar_ata(self, d):
+        self.dar = bool(d); self.av.move((MENU_DAR - 28) // 2 if d else 14, 6); self.update()
     def paintEvent(self, e):
         super().paintEvent(e); p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         if self.isChecked(): p.fillRect(0, 0, 3, self.height(), QColor(T.MARKA))
+        if self.dar:
+            c = QColor(T.UYARI if (self.canli and self.sessiz) else (T.CANLI if self.canli else T.KAPALI))
+            p.setPen(Qt.NoPen); p.setBrush(c); p.drawEllipse(QRectF(self.width() - 18, 28, 8, 8)); return
         sag = ""
         if self.canli and self.deger: sag = B.sayi(self.deger)
         w = (p.fontMetrics().horizontalAdvance(sag) + 8) if sag else 0
@@ -156,10 +163,27 @@ class DurumCipi(QPushButton):
         self._uygula()
     def mod_ata(self, mod):
         if mod != self._mod: self._mod = mod; self._uygula()
+    # Çip yuvaları: her çipin genişliği o an yazan metne değil, alabileceği EN UZUN olağan metne göredir -> durum değişince hiçbir çip
+    # genişlemez, komşusu oynamaz. Daha uzunu "…" ile kısalır (tam metin ipucunda). (tam metinler, kısa metinler, çok dar pencere metinleri)
+    _YUVA_METIN = {
+        "dinleyici": (("Yanıt vermiyor", "Dinliyor · 23 sa 59 dk"), ("Yanıt vermiyor",), ("Dinleyici yanıtsız", "Dinleyici açılıyor…")),
+        "tunel": (("Bağlantı · Geçici adres (değişken)", "Bağlantı · günlük sınır doldu"), ("Bağlantı",), ("Bağlantı · adres değişti",)),
+        "kick": (("Kick · Mesaj geliyor", "Kick · 999 dk sessiz", "Kick dinlenmiyor"), ("Kick",), ("Kick",)),
+        "kesit": (("Kesit · Duraklatıldı: engel", "Kesit · Engel · 30 dk"), ("Kesit %100", "Kesit 30 dk"), ("Kesit · Duraklatıldı",)),
+        "onizleme": (("Bugün önizleme 9.999 MB · tarama 9.999 MB",), ("9.999 / 9.999 MB",), ("9.999 / 9.999 MB",)),
+        "mesaj": (("Bugün 999,9 B mesaj",), ("999,9 B",), ("999,9 B",)),
+        "kayip": (("Kayıp mesaj %99,9",), ("%99,9",), ("%99,9",)),
+        "istatistik": (("Bugün 999,9 B mesaj",), ("999,9 B",), ("999,9 B",))}
+    _cok_dar = False
     def genislik_mod(self, mod):
-        fm = QApplicationFM(T.font(13, 600))
-        if mod == 2: return 34 if self._ik else 32
-        return int(fm.horizontalAdvance(self._m if mod == 0 else self._k) + 18 + 22 + (16 if self._ik else 0))
+        if mod == 2: return 34
+        y = getattr(self, "_yuva", None)
+        if y is None: y = self._yuva = {}
+        a = 2 if self._cok_dar and mod == 0 else mod
+        if a not in y:
+            fm = QApplicationFM(T.font(13, 600))
+            y[a] = int(max(fm.horizontalAdvance(m) for m in self._YUVA_METIN[self.kisim][a]) + 2 + 18 + 22 + 16)
+        return y[a]
     def _uygula(self):
         self.setFixedWidth(self.genislik_mod(self._mod)); self.update()
     def goruntulenen(self):
@@ -172,7 +196,7 @@ class DurumCipi(QPushButton):
         else:
             p.setPen(Qt.NoPen); p.setBrush(QColor(renk)); p.drawEllipse(QRectF(x, 12, 8, 8)); x += 16
         if self._mod != 2:
-            p.setFont(T.font(13, 600)); p.setPen(QColor(T.YAZI)); p.drawText(QRectF(x, 0, self.width() - x - 8, 32), Qt.AlignVCenter | Qt.AlignLeft, self.goruntulenen())
+            p.setFont(T.font(13, 600)); p.setPen(QColor(T.YAZI)); g = self.width() - x - 8; p.drawText(QRectF(x, 0, g, 32), Qt.AlignVCenter | Qt.AlignLeft, p.fontMetrics().elidedText(self.goruntulenen(), Qt.ElideRight, int(g)))
 
 def QApplicationFM(font):
     from PySide6.QtGui import QFontMetrics
@@ -201,137 +225,84 @@ class Panel(QFrame):
 # ---------------------------------------------------------------- ana pencere
 class AnaPencere(QWidget):
     sayfa_degisti = Signal(str)
-    _cikis_temizligi_bitti = Signal(object)
 
     def __init__(self, depo, tepside=False):
         super().__init__()
         self.depo = depo; self.setObjectName("Zemin"); self.setWindowTitle("Olay Anı"); self.setMinimumSize(800, 600); self.resize(1440, 900)
         self.setWindowIcon(uygulama_simgesi()); self.sayfalar = {}; self.gecmis = []; self.mevcut = None; self.mevcut_param = {}
-        self._geziniyor = False; self._bekleyen_gezin = None
-        self._cikiyor = False; self.merkez = None; self._tepsi_bildirildi = False; self._menu_acik = False; self._mini_oynatici = None
-        self._cmd_ebeveyn_pid = None
-        try:
-            import psutil
-            ebeveyn = psutil.Process(os.getpid()).parent()
-            if ebeveyn and ebeveyn.name().casefold() == "cmd.exe": self._cmd_ebeveyn_pid = ebeveyn.pid
-        except Exception: pass
-        self._cikis_temizligi_bitti.connect(self._cikis_tamamlandi)
+        self._cikiyor = False; self.merkez = None; self._tepsi_bildirildi = False
         kok = QVBoxLayout(self); kok.setContentsMargins(0, 0, 0, 0); kok.setSpacing(0)
-        self.bant_yuvasi = QVBoxLayout(); self.bant_yuvasi.setContentsMargins(0, 0, 0, 0); self.bant_yuvasi.setSpacing(0); kok.addLayout(self.bant_yuvasi)
+        from .ortak.ust_katman import UstKatman
+        self.ust_katman = UstKatman(self)       # bantlar/uyarılar yerleşime GİRMEZ: üstte yüzer (arayüz zıplamaz)
         govde = QHBoxLayout(); govde.setContentsMargins(0, 0, 0, 0); govde.setSpacing(0); kok.addLayout(govde, 1)
-        self.sol_menu = self._menu_kur(); self.sol_menu.setFixedWidth(64); govde.addWidget(self.sol_menu)
-        sag = QVBoxLayout(); sag.setContentsMargins(0, 0, 0, 0); sag.setSpacing(0)
+        govde.addWidget(self._menu_kur()); sag = QVBoxLayout(); sag.setContentsMargins(0, 0, 0, 0); sag.setSpacing(0)
         sag.addWidget(self._ust_kur()); self.yigin = QStackedWidget(); sag.addWidget(self.yigin, 1); govde.addLayout(sag, 1)
         self.setFocusPolicy(Qt.StrongFocus)
         from . import kesit_depo
         self.kesit = kesit_depo.al(depo)
         self.kesit.motor_degisti.connect(self._cipleri_yaz); self.kesit.kuyruk_degisti.connect(self._cipleri_yaz)
-        self._f2_kur(); self._onizleme_kur(); self._sayfalari_kur(); self._baglan(); self._kisayollar(); self._tepsi_kur()
-        self.gezin("ana"); depo.baslat_yoklama(); self.setFocus()
+        self._f2_kur(); self._onizleme_kur(); self._bekci_kur(); self._sayfalari_kur(); self._baglan(); self._kisayollar(); self._tepsi_kur()
+        self._menu_uygula(); self.gezin("ana"); depo.baslat_yoklama(); self.setFocus()
+        QTimer.singleShot(900, self._ilk_acilis)
 
     # ------------------------------------------------------------ iskelet
     def _menu_kur(self):
-        m = QFrame(); m.setObjectName("Yan"); m.setFixedWidth(T.MENU_GENISLIK)
+        m = QFrame(); m.setObjectName("Yan"); m.setFixedWidth(T.MENU_GENISLIK); self.menu = m
         m.setStyleSheet(f"QFrame#Yan{{background:{T.YAN}; border-right:1px solid {T.CIZGI};}}")
         v = QVBoxLayout(m); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
         ust = QWidget(); ust.setFixedHeight(64); h = QHBoxLayout(ust); h.setContentsMargins(16, 0, 16, 0); h.setSpacing(12)
-        self.menu_logo = QLabel(); self.menu_logo.setFixedSize(28, 28); self.menu_logo.setPixmap(uygulama_simgesi().pixmap(28, 28)); h.addWidget(self.menu_logo)
-        self.menu_markasi = etiket("Olay Anı", "baslik2"); h.addWidget(self.menu_markasi); h.addStretch(1)
-        self.menu_kapat = Dugme("", "hayalet", "chevron-left", 32, "Sol menüyü daralt")
-        self.menu_kapat.clicked.connect(self.sol_menu_degistir); self.menu_kapat.hide(); h.addWidget(self.menu_kapat)
-        v.addWidget(ust); self.menu_ust = ust
-        # Gezinme düğmelerini ayrı yerleşim hesabından çıkarıp menünün üstüne sabitle.
-        # Bazı Windows ölçeklerinde gizlenen yayıncı alanının stretch'i bu grubu ortalıyordu.
-        nav_alani = QWidget(m); nav_alani.setFixedHeight(200)
-        nav_v = QVBoxLayout(nav_alani); nav_v.setContentsMargins(0, 0, 0, 0); nav_v.setSpacing(0); nav_v.setAlignment(Qt.AlignTop)
+        lg = QLabel(); lg.setFixedSize(28, 28); lg.setPixmap(uygulama_simgesi().pixmap(28, 28)); h.addWidget(lg)
+        self.menu_ad = etiket("Olay Anı", "baslik2"); h.addWidget(self.menu_ad); h.addStretch(1); v.addWidget(ust); self.menu_ust = h
         self.nav = {}
-        for kod, ad, ik, ks in (("ana", "Ana Ekran", "layout-dashboard", "Ctrl+1"), ("olaylar", "Olaylar", "list-checks", "Ctrl+2")):
-            b = MenuOgesi(ad, ik, ks); b.clicked.connect(lambda _=False, k=kod: self.gezin(k)); nav_v.addWidget(b); self.nav[kod] = b
-        yt = MenuOgesi("YouTube", "youtube", ""); yt.setToolTip("YouTube sayfası"); yt.setAccessibleName("YouTube sayfasını aç")
-        yt.clicked.connect(lambda: self.gezin("youtube")); nav_v.addWidget(yt); self.nav["youtube"] = yt
-        ig = MenuOgesi("Instagram", "instagram", ""); ig.setToolTip("Instagram sayfası"); ig.setAccessibleName("Instagram sayfasını aç")
-        ig.clicked.connect(lambda: self.gezin("instagram")); nav_v.addWidget(ig); self.nav["instagram"] = ig
-        ay = MenuOgesi("Ayarlar", "settings", "Ctrl+3")
-        ay.clicked.connect(lambda: self.gezin("ayarlar")); nav_v.addWidget(ay); self.nav["ayarlar"] = ay
-        self.nav_alani = nav_alani
-        nav_yeri = QWidget(); nav_yeri.setFixedHeight(200); v.addWidget(nav_yeri)
-        nav_alani.setGeometry(0, 0, 64, 200); nav_alani.raise_()
+        for kod, ad, ik, ks in (("ana", "Ana Ekran", "layout-dashboard", "Ctrl+1"), ("olaylar", "Olaylar", "list-checks", "Ctrl+2"), ("youtube", "YouTube", "youtube", "Ctrl+3"),
+                                  ("gecmis", "Geçmiş yayınlar", "history", "Ctrl+4"), ("ayarlar", "Ayarlar", "settings", "Ctrl+5")):
+            b = MenuOgesi(ad, ik, ks); b.clicked.connect(lambda _=False, k=kod: self.gezin(k)); v.addWidget(b); self.nav[kod] = b
         v.addSpacing(16); e = etiket("YAYINCILAR", "mikro", T.YAZI3); e.setContentsMargins(16, 0, 0, 4); v.addWidget(e); self.yay_baslik = e
-        self.yay_alan = QScrollArea(); self.yay_alan.setWidgetResizable(True); self.yay_alan.setFrameShape(QFrame.NoFrame)
+        self.yay_alan = QScrollArea(); self.yay_alan.setWidgetResizable(True); self.yay_alan.setFrameShape(QFrame.NoFrame); self.yay_alan.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.yay_icerik = QWidget(); self.yay_icerik.setStyleSheet("background:transparent;"); self.yay_v = QVBoxLayout(self.yay_icerik)
         self.yay_v.setContentsMargins(0, 0, 0, 0); self.yay_v.setSpacing(0); self.yay_v.addStretch(1); self.yay_alan.setWidget(self.yay_icerik)
         v.addWidget(self.yay_alan, 1); self.yay_satir = {}
-        # Dar şeritte gizli ama stretch alanı alan yayıncı listesi gezinme ikonlarını aşağı iter.
-        self.yay_alan.setMaximumHeight(0)
-        for w in (self.menu_logo, self.menu_markasi, self.menu_kapat, self.yay_baslik, self.yay_alan, self.menu_ust): w.hide()
-        alt = QPushButton(); alt.setFixedHeight(64); alt.setCursor(Qt.PointingHandCursor); alt.setFocusPolicy(Qt.TabFocus)
-        alt.setStyleSheet(f"QPushButton{{border:none; border-top:1px solid {T.CIZGI}; background:transparent; text-align:left; padding:0;}} QPushButton:hover{{background:{T.HOVER};}}"
+        alt = QFrame(); alt.setFixedHeight(64); alt.setObjectName("MenuAlt"); self.menu_alt = alt
+        alt.setStyleSheet(f"QFrame#MenuAlt{{border-top:1px solid {T.CIZGI}; background:transparent;}}")
+        ah = QVBoxLayout(alt); ah.setContentsMargins(0, 0, 0, 0); ah.setSpacing(0)
+        dur = QPushButton(); dur.setCursor(Qt.PointingHandCursor); dur.setFocusPolicy(Qt.TabFocus); dur.setAccessibleName("Dinleyici durumu"); self.alt_dugme = dur; dur.setFixedHeight(40)
+        dur.setStyleSheet(f"QPushButton{{border:none; border-radius:0; background:transparent; text-align:left; padding:0; min-height:0;}} QPushButton:hover{{background:{T.HOVER};}}"
                           f"QPushButton:focus{{border:2px solid {T.SARI};}}")
-        ah = QHBoxLayout(alt); ah.setContentsMargins(16, 0, 16, 0); ah.setSpacing(12)
-        self.alt_nokta = QLabel(); self.alt_nokta.setFixedSize(10, 10); ah.addWidget(self.alt_nokta)
-        ak = QVBoxLayout(); ak.setSpacing(0); ak.setAlignment(Qt.AlignVCenter)
-        self.alt_a = etiket("Dinleyici kapalı", "govde_k"); self.alt_b = etiket(f"Sürüm {SURUM}", "kucuk", T.YAZI3); ak.addWidget(self.alt_a); ak.addWidget(self.alt_b)
+        dh = QHBoxLayout(dur); dh.setContentsMargins(16, 0, 8, 0); dh.setSpacing(12)
+        self.alt_nokta = QLabel(); self.alt_nokta.setFixedSize(10, 10); dh.addWidget(self.alt_nokta)
+        ak = QVBoxLayout(); ak.setSpacing(0); ak.setAlignment(Qt.AlignVCenter); ak.setContentsMargins(0, 0, 0, 0)
+        self.alt_a = etiket("Dinleyici kapalı", "govde_k"); self.alt_b = etiket("", "kucuk", T.YAZI3); self.alt_b.hide(); ak.addWidget(self.alt_a); ak.addWidget(self.alt_b)
         for w in (self.alt_a, self.alt_b): w.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.alt_bolum = alt; self.alt_icerik = (self.alt_a, self.alt_b)
-        self.alt_a.hide(); self.alt_b.hide()
-        ah.addLayout(ak, 1); alt.clicked.connect(lambda: self._panel_ac("dinleyici")); v.addWidget(alt)
+        dh.addLayout(ak, 1); dur.clicked.connect(lambda: self._panel_ac("dinleyici")); ah.addWidget(dur)
+        self.hakkinda_dugme = QPushButton(f"v{SURUM} · Hakkında"); self.hakkinda_dugme.setCursor(Qt.PointingHandCursor); self.hakkinda_dugme.setFocusPolicy(Qt.TabFocus)
+        self.hakkinda_dugme.setToolTip("Hakkında"); self.hakkinda_dugme.setAccessibleName("Hakkında"); self.hakkinda_dugme.setFixedHeight(24)
+        self.hakkinda_dugme.setStyleSheet(f"QPushButton{{border:none; border-radius:0; background:transparent; color:{T.YAZI3}; font-size:12px; font-weight:500; min-height:0; padding:0 16px; text-align:left;}}"
+                                          f"QPushButton:hover{{color:{T.YAZI}; background:transparent; text-decoration:underline;}} QPushButton:focus{{border:2px solid {T.SARI};}}")
+        self.hakkinda_dugme.clicked.connect(lambda: self.gezin("hakkinda")); ah.addWidget(self.hakkinda_dugme)
+        v.addWidget(alt)
         return m
 
     def _ust_kur(self):
         u = QFrame(); u.setObjectName("Yan"); u.setFixedHeight(T.UST_YUKSEKLIK)
         u.setStyleSheet(f"QFrame#Yan{{background:{T.YAN}; border-bottom:1px solid {T.CIZGI};}}")
         h = QHBoxLayout(u); h.setContentsMargins(24, 0, 24, 0); h.setSpacing(8)
-        self.menu_d = Dugme("", "hayalet", "menu", 36, "Sol menüyü aç")
-        self.menu_d.setAccessibleName("Sol menüyü aç")
-        self.menu_d.clicked.connect(self.sol_menu_degistir)
-        h.addWidget(self.menu_d)
         self.geri = Dugme("", "hayalet", "chevron-left", 36, "Geri (Alt+←)"); self.geri.clicked.connect(self.geri_git); self.geri.hide(); h.addWidget(self.geri)
         self.baslik = QLabel(""); self.baslik.setStyleSheet(f"{T.tip_qss('baslik1')}"); h.addWidget(self.baslik)
         self.yol_et = QLabel(""); self.yol_et.setStyleSheet(f"color:{T.YAZI2}; {T.tip_qss('baslik2')}"); self.yol_et.hide(); self.yol_et.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); self.yol_et.setMinimumWidth(0); self._yol_tam = ""; h.addWidget(self.yol_et, 1000)
         h.addStretch(1)
-        self.cipler = {k: DurumCipi(k) for k in ("dinleyici", "tunel", "kesit", "onizleme", "kick", "mesaj", "kayip", "istatistik")}
+        self.cipler = {k: DurumCipi(k) for k in ("dinleyici", "tunel", "kick", "kesit", "onizleme", "mesaj", "kayip", "istatistik")}
         for k, c in self.cipler.items():
             c.clicked.connect((lambda: self.gezin("ayarlar", bolum="onizleme")) if k == "onizleme" else (lambda _=False, k=k: self._panel_ac(k))); h.addWidget(c)
         self.daha = Dugme("", "ikincil", "ellipsis", 32, "Diğer durumlar"); self.daha.setFixedWidth(40); self.daha.hide(); self.daha.clicked.connect(self._daha_menusu); h.addWidget(self.daha)
         self.zil = Dugme("", "hayalet", "bell", 36, "Bildirimler (Ctrl+B)"); self.zil.clicked.connect(self.bildirimleri_ac); h.addWidget(self.zil)
-        self.cikis_dugmesi = Dugme("Çıkış", "tehlike", "log-out", 36, "Çık ve arka plan servislerini kapat")
-        self.cikis_dugmesi.clicked.connect(lambda _=False: self.cik()); h.addWidget(self.cikis_dugmesi)
         self.zil_sayi = QLabel("", self.zil); self.zil_sayi.setStyleSheet(f"background:{T.MARKA_DUGME}; color:#fff; border-radius:8px; font-size:10px; font-weight:700; padding:0 4px;")
         self.zil_sayi.setFixedHeight(16); self.zil_sayi.hide(); self.panel = Panel(self); return u
-
-    def sol_menu_degistir(self):
-        """Sol gezinme menüsünü dar simge şeridi ile geniş görünüm arasında değiştir."""
-        self._menu_acik = not self._menu_acik
-        if self._menu_acik:
-            self.sol_menu.setFixedWidth(T.MENU_GENISLIK)
-            ipucu = "Sol menüyü kapat"
-        else:
-            self.sol_menu.setFixedWidth(64)
-            ipucu = "Sol menüyü genişlet"
-        self.nav_alani.setGeometry(0, 64 if self._menu_acik else 0, self.sol_menu.width(), 200)
-        self.nav_alani.raise_()
-        self.menu_ust.layout().setContentsMargins(16 if self._menu_acik else 18, 0, 16 if self._menu_acik else 18, 0)
-        self.menu_ust.setVisible(self._menu_acik)
-        self.menu_logo.setVisible(self._menu_acik)
-        self.menu_markasi.setVisible(self._menu_acik)
-        self.menu_kapat.setVisible(self._menu_acik)
-        self.yay_baslik.setVisible(self._menu_acik)
-        self.yay_alan.setVisible(self._menu_acik)
-        self.yay_alan.setMaximumHeight(16777215 if self._menu_acik else 0)
-        for ad, dugme in self.nav.items():
-            kisayol = {'ana':'Ctrl+1','olaylar':'Ctrl+2','ayarlar':'Ctrl+3'}.get(ad)
-            dugme.setToolTip(f"{dugme.ad} ({kisayol})" if kisayol else dugme.ad)
-        self.alt_a.setVisible(self._menu_acik)
-        self.alt_b.setVisible(self._menu_acik)
-        self.alt_bolum.layout().setContentsMargins(27 if not self._menu_acik else 16, 0, 16, 0)
-        self.menu_d.setToolTip(ipucu)
-        self.menu_d.setAccessibleName(ipucu)
 
     def _f2_kur(self):
         """F2 bileşenleri: UyariBandi (bant.py), BildirimMerkezi (bildirim.py). Yoksa sessizce atlanır."""
         Bant = _f2("ekranlar.bant", "UyariBandi")
         if Bant:
-            self.bant = Bant(self.depo, self); self.bant_yuvasi.addWidget(self.bant)
+            self.bant = Bant(self.depo, self); self.ust_katman.ekle(self.bant)
         Merkez = _f2("ekranlar.bildirim", "BildirimMerkezi")
         if Merkez:
             self.merkez = Merkez(self.depo, self)
@@ -340,81 +311,54 @@ class AnaPencere(QWidget):
     def _sayfalari_kur(self):
         from .ekranlar.ana_ekran import AnaEkran
         from .ekranlar.yayinci_detay import YayinciDetay
+        from .ekranlar.gecmis import GecmisEkrani
         self.fabrika = {
             "ana": lambda: AnaEkran(self.depo, self), "yayinci": lambda: YayinciDetay(self.depo, self),
+            "youtube": lambda: (_f2("ekranlar.youtube", "YouTubeEkrani") or (lambda d, p: YerTutucu("YouTube")))(self.depo, self),
+            "gecmis": lambda: GecmisEkrani(self.depo, self),
+            "hakkinda": lambda: (_f2("ekranlar.hakkinda", "HakkindaEkrani") or (lambda d, p: YerTutucu("Hakkında")))(self.depo, self),
             "olaylar": lambda: (_f2("ekranlar.olaylar", "OlaylarSayfasi") or (lambda d, p: YerTutucu("Olaylar")))(self.depo, self),
             "olay_detay": lambda: (_f2("ekranlar.olay_detay", "OlayDetaySayfasi") or (lambda d, p: YerTutucu("Olay Detay")))(self.depo, self),
-            "ayarlar": lambda: (_f2("ekranlar.ayarlar", "AyarlarSayfasi") or (lambda d, p: YerTutucu("Ayarlar")))(self.depo, self),
-            "youtube": lambda: (_f2("ekranlar.youtube", "YoutubeSayfasi") or (lambda d, p: BosSayfa("YouTube")))(self.depo, self),
-            "instagram": lambda: (_f2("ekranlar.instagram", "InstagramSayfasi") or (lambda d, p: BosSayfa("Instagram")))(self.depo, self)}
+            "ayarlar": lambda: (_f2("ekranlar.ayarlar", "AyarlarSayfasi") or (lambda d, p: YerTutucu("Ayarlar")))(self.depo, self)}
 
     def _baglan(self):
         d = self.depo
         d.durum_degisti.connect(self._durum); d.istatistik_degisti.connect(self._ist); d.yayincilar_degisti.connect(self._yayincilar_kur)
-        d.yayin_degisti.connect(lambda *_: self._menu_degerleri())
         d.olaylar_degisti.connect(self._olay_sayisi); d.islem_bitti.connect(self._islem_bitti); d.bildirimler_degisti.connect(lambda l: self._zil_sayi(self._zil_say_yedek()))
         d.baglanti_sorunu.connect(lambda m: self.toast("hata", "Veriler okunamadı", m))
         self._yayincilar_kur(d.yayincilar); self._durum(d.durum) if d.durum else self._cipleri_yaz()
+        self._bag = None; self._bag_bekle = False; self._bag_t = QTimer(self); self._bag_t.timeout.connect(self._baglanti_oku); self._bag_t.start(5000); QTimer.singleShot(0, self._baglanti_oku)
         self._tepsi_t = QTimer(self); self._tepsi_t.timeout.connect(self._cipleri_yaz); self._tepsi_t.start(2000)
 
     # ------------------------------------------------------------ yönlendirme
-    def mini_oynatici_kur(self, depo, kopru, sayfa, yuva):
-        """Canlı video oynatıcısını sayfadan bağımsız ana pencere katmanında bir kez oluştur."""
-        if self._mini_oynatici is None:
-            from .ortak.mini_oynatici import MiniOynatici
-            self._mini_oynatici = MiniOynatici(self, depo, kopru)
-        self._mini_oynatici.detay_ata(sayfa, yuva)
-        return self._mini_oynatici.video
-
     def sayfa(self, kod):
         if kod not in self.sayfalar:
             s = self.fabrika[kod](); self.sayfalar[kod] = s; self.yigin.addWidget(s)
         return self.sayfalar[kod]
 
     def gezin(self, hedef, _gecmis=True, **param):
-        """hedef: 'ana' | 'olaylar'(yayinci=,etiket=) | 'olay_detay'(olay=Olay ya da tarih=,no=) | 'olay' (= olay_detay) | 'yayinci'(ad=, an_no=) | 'ayarlar'(bolum=)"""
+        """hedef: 'ana' | 'youtube' | 'gecmis'(yayinci=) | 'hakkinda' | 'olaylar'(yayinci=,etiket=) | 'olay_detay'(olay=Olay ya da tarih=,no=) | 'olay' (= olay_detay) | 'yayinci'(ad=, an_no=) | 'ayarlar'(bolum=)"""
         if hedef == "olay": hedef = "olay_detay"
         if hedef == "olay_detay" and "olay" not in param and "no" in param:
             o = self.depo.olay_bul(param.get("tarih") or self.depo.sv.bugun(), param["no"])
             if o is None: self.toast("uyari", "Olay bulunamadı", f"#{int(param['no']):03d} numaralı olay okunamadı."); return
             param = {**{k: v for k, v in param.items() if k not in ("tarih", "no")}, "olay": o}
         if hedef not in self.fabrika: return
-        if self._geziniyor:
-            self._bekleyen_gezin = (hedef, _gecmis, dict(param))
-            log.debug("Sayfa geçişi sürerken gelen yönlendirme sıraya alındı: %s", hedef)
-            return
-        if self.mevcut == hedef and param == self.mevcut_param and self.yigin.currentWidget() is self.sayfalar.get(hedef):
-            return
         if _gecmis and self.mevcut == "ayarlar" and hedef != "ayarlar" and not self._ayar_onay(hedef, param): return
-        self._geziniyor = True
-        try:
-            if self.mevcut and _gecmis and (self.mevcut != hedef or param != self.mevcut_param):
-                self.gecmis.append((self.mevcut, self.mevcut_param))
-                self.gecmis = self.gecmis[-30:]
-            try:
-                s = self.sayfa(hedef)
-            except Exception as e:
-                log.exception("'%s' sayfası oluşturulamadı", hedef)
-                self.toast("hata", f"{hedef.title()} sayfası açılamadı", str(e))
-                return
-            if self.mevcut and self.mevcut in self.sayfalar and self.mevcut != hedef:
-                try: self.sayfalar[self.mevcut].gizlendi()
-                except Exception: log.exception("'%s' sayfası gizlenirken hata oluştu", self.mevcut)
-            self.mevcut, self.mevcut_param = hedef, param
-            try: s.ac(**param)
-            except TypeError: s.ac()
-            self.yigin.setCurrentWidget(s)
-            try: s.gorundu()
-            except Exception: log.exception("'%s' sayfası gösterilirken hata oluştu", hedef)
-            self._ust_yaz(); self._menu_sec(); self.sayfa_degisti.emit(hedef)
-        finally:
-            self._geziniyor = False
-            bekleyen = self._bekleyen_gezin
-            self._bekleyen_gezin = None
-            if bekleyen:
-                kod, gecmis, ayr = bekleyen
-                if (kod, ayr) != (self.mevcut, self.mevcut_param):
-                    QTimer.singleShot(0, lambda k=kod, g=gecmis, a=ayr: self.gezin(k, _gecmis=g, **a))
+        if self.mevcut and _gecmis and (self.mevcut, ) != (hedef,) or (self.mevcut == hedef and _gecmis and param != self.mevcut_param):
+            if self.mevcut: self.gecmis.append((self.mevcut, self.mevcut_param))
+            self.gecmis = self.gecmis[-30:]
+        s = self.sayfa(hedef)
+        if self.mevcut and self.mevcut in self.sayfalar and self.mevcut != hedef:
+            try: self.sayfalar[self.mevcut].gizlendi()
+            except Exception: pass
+        self.mevcut, self.mevcut_param = hedef, param
+        try: s.ac(**param)
+        except TypeError: s.ac()
+        self.yigin.setCurrentWidget(s)
+        try: s.gorundu()
+        except Exception: pass
+        self._ust_yaz(); self._menu_sec(); self.sayfa_degisti.emit(hedef)
 
     def _ayar_onay(self, hedef=None, param=None):
         """Ayarlar'dan çıkarken kaydedilmemiş değişiklik varsa sor. True = devam."""
@@ -465,12 +409,12 @@ class AnaPencere(QWidget):
         if yol:
             self.baslik.setText(b); self._yol_tam = "› " + " › ".join(yol); self.yol_et.setToolTip(self._yol_tam); self.yol_et.setText(self._yol_tam); self.yol_et.show(); self.geri.show()
         else:
-            self.baslik.setText(b); self.yol_et.hide(); self.geri.setVisible(False)
+            self.baslik.setText(b); self.yol_et.hide(); self.geri.setVisible(False); self._yol_tam = ""
         for c in self.cipler.values(): c._anahtar = None          # yol uzunluğu değişti: çipler yeniden sığdırılır
         self._cipleri_yaz(zorla=True)
 
     def _menu_sec(self):
-        akt = {"ana": "ana", "olaylar": "olaylar", "olay_detay": "olaylar", "ayarlar": "ayarlar", "youtube": "youtube", "instagram": "instagram"}.get(self.mevcut)
+        akt = {"ana": "ana", "olaylar": "olaylar", "olay_detay": "olaylar", "youtube": "youtube", "gecmis": "gecmis", "ayarlar": "ayarlar"}.get(self.mevcut)
         for k, b in self.nav.items(): b.setChecked(k == akt)
         ad = self.mevcut_param.get("ad") if self.mevcut == "yayinci" else None
         for k, b in self.yay_satir.items(): b.setChecked(k == ad)
@@ -480,7 +424,7 @@ class AnaPencere(QWidget):
         for b in self.yay_satir.values(): b.setParent(None); b.deleteLater()
         self.yay_satir = {}
         for slug in l:
-            b = YayinciSatiri(slug); b.clicked.connect(lambda _=False, s=slug: self.yayinciya_git(s)); self.yay_v.insertWidget(self.yay_v.count() - 1, b); self.yay_satir[slug] = b
+            b = YayinciSatiri(slug); b.clicked.connect(lambda _=False, s=slug: self.yayinciya_git(s)); b.dar_ata(self._menu_dar); self.yay_v.insertWidget(self.yay_v.count() - 1, b); self.yay_satir[slug] = b
         self._menu_sec(); self._menu_degerleri()
 
     def _menu_degerleri(self):
@@ -499,8 +443,36 @@ class AnaPencere(QWidget):
         self._menu_degerleri(); self._cipleri_yaz(); self._tepsi_yaz()
         if not getattr(self, "_baslangic_yapildi", False) and d is not None:
             self._baslangic_yapildi = True
-            if d.durum == "kapali" and not d.calisiyor and self._baslangic_ayari("dinlemeyi_baslat", False):
-                self.depo.dinlemeyi_baslat()
+            self._bekci_calistir("acilis")          # ayar açıksa (varsayılan) servis bekçisi dinlemeyi başlatır; kullanıcı kapattıysa dokunmaz
+
+    # ------------------------------------------------------------ bekçi (kendiliğinden başlat / onar)
+    def _bekci_modulu(self):
+        """Test/taklitte gerçek süreç başlatılmaz (OLAYANI_BEKCI=0 ya da taklit); testler bu metodu sahtesiyle değiştirir."""
+        if getattr(self.depo, "taklit", False) or os.environ.get("OLAYANI_BEKCI") == "0": return None
+        from olayani import bekci
+        return bekci
+
+    def _bekci_kur(self):
+        self._bekci_calisiyor = False
+        self._bekci_t = QTimer(self); self._bekci_t.setInterval(30000); self._bekci_t.timeout.connect(lambda: self._bekci_calistir("tik")); self._bekci_t.start()
+
+    def _bekci_calistir(self, ne):
+        b = self._bekci_modulu()
+        if b is None or getattr(self, "_bekci_calisiyor", False): return
+        self._bekci_calisiyor = True
+        def is_(): return getattr(b, ne)()
+        def ok(r):
+            self._bekci_calisiyor = False
+            if not shiboken6.isValid(self): return
+            if isinstance(r, dict) and r.get("eylem") == "baslatildi" and ne == "tik": self._bekci_karti()
+            if isinstance(r, dict) and r.get("eylem") == "baslatildi": self.depo._durum_yokla() if hasattr(self.depo, "_durum_yokla") else None
+        def hata(e): self._bekci_calisiyor = False
+        arka_plan(is_, ok=ok, hata=hata)
+
+    def _bekci_karti(self):
+        m = self.merkez
+        if m is not None and hasattr(m, "toasts"): m.toasts.goster("bilgi", "Dinleyici kendiliğinden yeniden başlatıldı", sure=6000, anahtar="bekci")
+        else: self.toast("bilgi", "Dinleyici kendiliğinden yeniden başlatıldı", "")
 
     def _dinleme_suresi(self):
         d = self.depo.durum
@@ -508,10 +480,10 @@ class AnaPencere(QWidget):
 
     def _cipleri_yaz(self, *_, zorla=False):
         if not zorla and self.isMinimized(): return          # küçültülmüşken üst çubuk çizilmez; dönünce _geri_geldi yazar
-        d = self.depo.durum; ist = self.depo.ist; dar = self.width() - T.MENU_GENISLIK < 1100
+        d = self.depo.durum; ist = self.depo.ist; dar = self._icerik_gen() < 1100
         c = self.cipler
         if d is None:
-            c["dinleyici"].ayarla("Dinleyici…", "bilgi"); 
+            c["dinleyici"].ayarla("Dinleyici…", "bilgi"); c["tunel"].ayarla("Bağlantı…", "bilgi", kisa="Bağlantı")
         else:
             ds = d.durum
             if ds == "calisiyor":
@@ -520,12 +492,7 @@ class AnaPencere(QWidget):
             elif ds == "hata": c["dinleyici"].ayarla("Hata", "hata", d.hata_mesaji or d.mesaj, "x-circle")
             elif ds == "yanit_vermiyor": c["dinleyici"].ayarla("Yanıt vermiyor", "uyari", d.mesaj, "alert-triangle")
             else: c["dinleyici"].ayarla("Kapalı", "kapali", "Dinleyici kapalı; bu sürede gelen mesajlar kaydedilmez. Başlatmak için tıkla.")
-            tn, ad = d.tunel, d.adres
-            if ad and ad.degisti: c["tunel"].ayarla("Tünel" + (" adres değişti" if dar else " · Adres değişti"), "uyari", "Webhook adresi değişti. Kick'e yeni adresi girmelisin.", "alert-triangle")
-            elif tn and tn.durum == "calisiyor": c["tunel"].ayarla("Tünel" + (" açık" if dar else " · Açık"), "canli", "Tünel açık.")
-            elif tn and tn.durum in ("aciliyor", "yeniden_aciliyor"): c["tunel"].ayarla("Tünel" + (" açılıyor" if dar else " · Açılıyor"), "bilgi")
-            elif tn and tn.durum == "hata": c["tunel"].ayarla("Tünel" + (" hata" if dar else " · Hata"), "hata", (tn.hata_mesaji or tn.mesaj), "x-circle")
-            else: c["tunel"].ayarla("Tünel" + (" kapalı" if dar else " · Kapalı"), "kapali", "Tünel kapalı.")
+            self._baglanti_cipi_yaz(d, dar)
             canli_y = [y for y in d.yayincilar if y.canli]
             if d.ag_durumu == "yok": c["kick"].ayarla("Kick" + (" yok" if dar else " · Ulaşılamıyor"), "hata", "Kick'e ulaşılamıyor.", "x-circle")
             elif ds != "calisiyor": c["kick"].ayarla("Kick" + (" dinlenmiyor" if dar else " · Dinlenmiyor"), "kapali", "Kick'ten mesaj alınmıyor çünkü dinleyici kapalı. Dinlemeyi başlatınca mesajlar gelmeye başlar.")
@@ -542,23 +509,79 @@ class AnaPencere(QWidget):
             c["istatistik"].ayarla(f"Bugün {B.kisa_sayi(g.mesaj_bugun_disk)} mesaj", "normal", f"Bütün yayıncılar, bugün: {B.sayi(g.mesaj_bugun_disk)} mesaj · Kayıp mesaj oranı {B.yuzde_kisa(kay)} (Kick'in bize ulaştıramadığı tahmini oran).", "message-square", kisa=B.kisa_sayi(g.mesaj_bugun_disk))
         else:
             c["mesaj"].ayarla("Bugün … mesaj", "normal"); c["kayip"].ayarla("Kayıp mesaj …", "kapali"); c["istatistik"].ayarla("Bugün … mesaj", "normal")
-        for k in ("mesaj", "kayip"): c[k].setVisible(not dar)
-        c["istatistik"].setVisible(dar)
-        cok = self.width() - T.MENU_GENISLIK < 640          # 800 px pencere: yalnız Dinleyici, Tünel, Kesit çipi; kalanlar "⋯" menüsünde
-        self._cok_dar = cok; self.daha.setVisible(cok)
+        cok = self.width() < MENU_DAR_ESIK          # 800 px pencere: yalnız Dinleyici, Tünel, Kesit çipi; kalanlar "⋯" menüsünde
+        self._cok_dar = cok
+        for x in c.values():
+            if x._cok_dar != cok: x._cok_dar = cok; x._uygula()
         if cok:
-            for k in ("onizleme", "kick", "mesaj", "kayip", "istatistik"): c[k].setVisible(False)
             din = c["dinleyici"]
-            if not din._m.startswith("Dinleyici"):
-                din._m = "Dinleyici " + din._m[:1].lower() + din._m[1:]; din._k = din._m
+            if not din._m.startswith(("Dinleyici", "Yanıt")):
+                din._m = "Dinleyici açık" if din._m.startswith("Dinliyor") else "Dinleyici " + din._m[:1].lower() + din._m[1:]; din._k = din._m
                 din._uygula()
         # menü alt
         if d:
             nok = {"calisiyor": T.CANLI, "aciliyor": T.BILGI, "hata": T.HATA_CERCEVE, "yanit_vermiyor": T.UYARI}.get(d.durum, T.KAPALI)
             self.alt_nokta.setStyleSheet(f"background:{nok}; border-radius:5px;")
             self.alt_a.setText({"calisiyor": "Dinleyici çalışıyor", "aciliyor": "Açılıyor…", "hata": "Dinleyici hata verdi", "yanit_vermiyor": "Yanıt vermiyor"}.get(d.durum, "Dinleyici kapalı"))
-            self.alt_b.setText((self._dinleme_suresi() + " · " if d.durum == "calisiyor" and self._dinleme_suresi() else "") + f"Sürüm {SURUM}")
+            sr = self._dinleme_suresi() if d.durum == "calisiyor" else ""
+            self.alt_b.setText(sr); self.alt_b.setVisible(bool(sr) and not self._menu_dar)
         self._ust_sigdir()
+
+    # ------------------------------------------------------------ v3: menü daralması, bağlantı çipi
+    _menu_dar = False
+    def _icerik_gen(self):
+        return self.width() - (MENU_DAR if self._menu_dar else T.MENU_GENISLIK)
+
+    def _menu_uygula(self):
+        dar = self.width() < MENU_DAR_ESIK
+        if dar == self._menu_dar and self.menu.width() == (MENU_DAR if dar else T.MENU_GENISLIK): return
+        self._menu_dar = dar; self.menu.setFixedWidth(MENU_DAR if dar else T.MENU_GENISLIK)
+        for b in self.nav.values(): b.dar_ata(dar)
+        for b in self.yay_satir.values(): b.dar_ata(dar)
+        self.menu_ad.setVisible(not dar); self.yay_baslik.setVisible(not dar); self.menu_ust.setContentsMargins(18 if dar else 16, 0, 16, 0)
+        self.alt_a.setVisible(not dar); self.alt_b.setVisible(not dar and bool(self.alt_b.text()))
+        self.alt_dugme.layout().setContentsMargins(27 if dar else 16, 0, 8, 0)
+        if not hasattr(self, "_hk_stil"): self._hk_stil = self.hakkinda_dugme.styleSheet()
+        self.hakkinda_dugme.setText("" if dar else f"v{SURUM} · Hakkında"); self.hakkinda_dugme.setIcon(ikon("badge-info", 16, T.YAZI3) if dar else QIcon())
+        self.hakkinda_dugme.setStyleSheet(self._hk_stil.replace("text-align:left", "text-align:center").replace("padding:0 16px", "padding:0") if dar else self._hk_stil)
+        self.alt_dugme.setToolTip("Dinleyici durumu" if dar else "")
+        for c in self.cipler.values(): c._anahtar = None
+        self._cipleri_yaz(zorla=True)
+
+    def _baglanti_oku(self):
+        """Bağlantı durumu servisten (ağsız, hızlı) iş parçacığında; yoksa mevcut tünel durumuna düşülür."""
+        if self._bag_bekle or self.isMinimized(): return
+        fn = getattr(self.depo.sv, "baglanti_durumu", None)
+        if fn is None:
+            if getattr(self.depo, "taklit", False):
+                self._bag = {"saglayici": "ngrok", "sabit_mi": True, "adres": "https://ornek-adres.ngrok-free.dev/kick/webhook", "tunel_acik": True, "abonelik_ok": True,
+                             "uyari_turu": None, "panelde_guncelle": None}
+            return
+        self._bag_bekle = True
+        def ok(r):
+            self._bag_bekle = False
+            if not shiboken6.isValid(self): return
+            if isinstance(r, dict) and r != self._bag: self._bag = r; self._cipleri_yaz(zorla=True)
+        arka_plan(fn, ok=ok, hata=lambda e: setattr(self, "_bag_bekle", False))
+
+    def _baglanti_cipi_yaz(self, d, dar):
+        """Durum (açık/açılıyor/hata/kapalı/adres değişti) tünel durumundan, sağlayıcı + sabit/değişken bilgisi servis.baglanti_durumu()'ndan (yoksa tünel durumundan)."""
+        c = self.cipler["tunel"]; b = self._bag or {}; K = "Bağlantı"; tn, ad = d.tunel, d.adres
+        sag = b.get("saglayici") or (getattr(tn, "saglayici", None) if tn else None)
+        sabit = bool(b["sabit_mi"]) if "sabit_mi" in b else sag in ("ngrok", "posta"); ad_s = {"posta": "Sabit adres", "ngrok": "ngrok", "cloudflared": "Geçici adres"}.get(sag, sag or "")
+        from .ekranlar.bant import kota_metni
+        kota = kota_metni(d)
+        if kota: c.ayarla(K + " · günlük sınır doldu", "hata", kota, "x-circle", kisa=K)
+        elif (ad and ad.degisti and sag != "posta") or b.get("panelde_guncelle"):          # sabit adreste (posta) "adres değişti" hiç çıkmaz
+            c.ayarla(f"{K} · adres değişti", "uyari", b.get("uyari") or "Webhook adresi değişti. Kick'e yeni adresi girmelisin.", "alert-triangle", kisa=K)
+        elif (tn and tn.durum == "hata") or b.get("uyari_turu") == "tunel_hata":
+            c.ayarla(K + " · hata", "hata", (tn.hata_mesaji or tn.mesaj) if tn and tn.durum == "hata" else (b.get("uyari") or "Bağlantı açılamadı."), "x-circle", kisa=K)
+        elif tn and tn.durum in ("aciliyor", "yeniden_aciliyor"): c.ayarla(K + " · açılıyor…", "bilgi", "Bağlantı açılıyor.", kisa=K)
+        elif tn and tn.durum == "calisiyor":
+            if not ad_s: c.ayarla(K + " · açık", "canli", "Bağlantı açık.", kisa=K)
+            elif sabit: c.ayarla(f"{K} · Sabit adres" if sag == "posta" else f"{K} · {ad_s} (sabit)", "canli", "Adres hiç değişmez.", kisa=K)
+            else: c.ayarla(f"{K} · {ad_s} (değişken)", "uyari", "Adres her açılışta değişebilir; değişirse Kick paneline yeniden girmelisin.", kisa=K)
+        else: c.ayarla(K + " · kapalı", "hata", b.get("uyari") or "Bağlantı kapalı; Kick mesajları ulaşamaz.", "x-circle", kisa=K)
 
     def _kesit_cipi_yaz(self, dar):
         m = self.kesit.motor; k = self.kesit.kuyruk; c = self.cipler["kesit"]
@@ -583,12 +606,12 @@ class AnaPencere(QWidget):
         if getattr(self, "_sigdirma", False): return
         self._sigdirma = True
         try:
-            kd = getattr(self, "_cok_dar", False)
-            if kd:
-                for k in ("tunel", "kesit"): c[k].setVisible(True)
-            gor = [k for k in self._KISALMA if c[k].isVisibleTo(self) or (not c[k].isHidden())]
-            sabit = 24 * 2 + 8 * (len(gor) + 2) + 36 + self.cikis_dugmesi.sizeHint().width() + 8 + (48 if not self.daha.isHidden() else 0) + (44 if not self.geri.isHidden() else 0) + self.baslik.sizeHint().width()
-            avail = self.width() - T.MENU_GENISLIK - sabit
+            # Görünürlük önce HESAPLANIR, en sonda bir kez uygulanır: göster-gizle-göster yapılırsa komşu çipler bir kare yer değiştirip geri gelir.
+            kd = getattr(self, "_cok_dar", False); dar = self._icerik_gen() < 1100
+            gor = [k for k in self._KISALMA if (k in ("dinleyici", "tunel", "kesit") if kd else k not in (("mesaj", "kayip") if dar else ("istatistik",)))]
+            daha = kd
+            sabit = 24 * 2 + 8 * (len(gor) + 2) + 36 + (48 if daha else 0) + (44 if not self.geri.isHidden() else 0) + self.baslik.sizeHint().width()
+            avail = self._icerik_gen() - sabit
             tam = self._yol_tam if not yol.isHidden() or self._yol_tam else ""
             cok = getattr(self, "_cok_dar", False) and bool(tam)
             if cok: tam = tam.split(" › ")[-1].lstrip("› ")          # dar: yalnız geri oku + son öğe (yayıncı adı / #sıra); tam yol ipucunda
@@ -597,6 +620,9 @@ class AnaPencere(QWidget):
             ister = (80 if kd else 120) if tam else 0       # breadcrumb'a en az bu kadar yer kalsın
             modlar = {k: 0 for k in gor}
             kul = lambda: sum(c[k].genislik_mod(modlar[k]) for k in gor)
+            if not kd and "istatistik" in gor and kul() + ister > avail:        # önce İstatistik "⋯" menüsüne girer (v3.8); diğer çipler tam metinde kalır
+                gor.remove("istatistik"); modlar.pop("istatistik", None); avail += 8
+                if not daha: daha = True; avail -= 48
             for hedef in ((1,) if kd else (1, 2)):
                 for k in gor:
                     if kul() + ister <= avail: break
@@ -604,8 +630,11 @@ class AnaPencere(QWidget):
             if kd:                                           # çok dar: sığmayan çip noktaya inmez, "⋯" menüsüne taşınır (Kesit, sonra Tünel)
                 for k in ("kesit", "tunel"):
                     if kul() + ister > avail and k in gor:
-                        gor.remove(k); c[k].setVisible(False)
+                        gor.remove(k); modlar.pop(k, None)
             for k in gor: c[k].mod_ata(modlar[k])
+            for k, x in c.items():
+                if x.isHidden() == (k in gor): x.setVisible(k in gor)
+            if self.daha.isHidden() == daha: self.daha.setVisible(daha)
             if tam:
                 b = avail - kul(); fm = yol.fontMetrics()
                 yol.setText(fm.elidedText(tam, Qt.ElideRight, max(40, b - 8)) if b >= 40 else ""); yol.setToolTip(self._yol_tam); yol.setVisible(b >= 40)
@@ -622,6 +651,7 @@ class AnaPencere(QWidget):
             k.kullanim_degisti.connect(self._onz_kullanim); k.ayar_degisti.connect(self._onz_ayar_geldi); k.sinir_doldu.connect(self._onz_sinir_toast)
             self._onz_ayar.update(k.ayar); self._onz_kul = dict(k.kullanim)
         except Exception: self._onz_kopru = None
+        SN.durum.degisti.connect(lambda _a: self._onizleme_cipi_yaz(self._icerik_gen() < 1100) if shiboken6.isValid(self) else None)
         self._onz_t = QTimer(self); self._onz_t.timeout.connect(self.onizleme_cipi_yenile); self._onz_t.start(15000)
         QTimer.singleShot(0, self.onizleme_cipi_yenile)
 
@@ -629,21 +659,32 @@ class AnaPencere(QWidget):
         """Ayar + günlük sayaç servisten (arka planda) okunur."""
         if self._onz_bekle: return
         self._onz_bekle = True
+        taklit = bool(getattr(self.depo, "taklit", False)); sn_surum = SN.surum()
         def is_():
-            return self.depo.sv.onizleme_ayar_oku(), self.depo.sv.onizleme_kullanim()
+            try:
+                if taklit: tr = {"tarama_mb": 120, "sinir_mb": 3000}
+                else:
+                    from olayani.gecmis import api as _g
+                    tr = _g.veri_bugun()
+            except Exception: tr = None
+            try: sn = self.depo.sv.sinirlar_oku()
+            except Exception: sn = None
+            return self.depo.sv.onizleme_ayar_oku(), self.depo.sv.onizleme_kullanim(), tr, sn
         def ok(r):
             self._onz_bekle = False
             if not shiboken6.isValid(self): return
             if isinstance(r[0], dict): self._onz_ayar.update(r[0])
             if isinstance(r[1], dict): self._onz_kul = dict(r[1])
-            self._onizleme_cipi_yaz(self.width() - T.MENU_GENISLIK < 1100)
+            if isinstance(r[2], dict): self._tarama = dict(r[2])
+            if isinstance(r[3], dict): SN.okundu(r[3].get("acik", False), sn_surum)
+            self._onizleme_cipi_yaz(self._icerik_gen() < 1100)
         def hata(e): self._onz_bekle = False
         arka_plan(is_, ok=ok, hata=hata)
 
     def _onz_kullanim(self, k):
-        self._onz_kul = dict(k); self._onizleme_cipi_yaz(self.width() - T.MENU_GENISLIK < 1100)
+        self._onz_kul = dict(k); self._onizleme_cipi_yaz(self._icerik_gen() < 1100)
     def _onz_ayar_geldi(self, a):
-        self._onz_ayar.update(a); self._onizleme_cipi_yaz(self.width() - T.MENU_GENISLIK < 1100)
+        self._onz_ayar.update(a); self._onizleme_cipi_yaz(self._icerik_gen() < 1100)
 
     def _onz_sinir_toast(self):
         if self._onz_sinir_bildirildi: return
@@ -655,24 +696,39 @@ class AnaPencere(QWidget):
         else: self.toast("uyari", "Günlük önizleme sınırı doldu", "Chat ve kesit çalışmaya devam ediyor.", eylem)
 
     def _onizleme_cipi_yaz(self, dar):
+        """Veri çipi (v3.8): 'Bugün önizleme X MB · tarama Y MB'. Sınıra yaklaşınca turuncu, dolunca bordo."""
         c = self.cipler.get("onizleme")
         if c is None: return
-        a, k = self._onz_ayar, self._onz_kul
+        a, k, tr = self._onz_ayar, self._onz_kul, getattr(self, "_tarama", None) or {}
         mb = int(round(float(k.get("bugun_mb", 0) or 0))); sinir = float(k.get("sinir_mb", 0) or 0) or float(a.get("gunluk_sinir_mb") or 0)
-        sn = f"{mb:,}".replace(",", "."); ipucu = "Bugün önizleme için harcanan veri. Sıfırlanma: gece 00:00."
+        nk = lambda x: f"{int(x):,}".replace(",", ".")
+        tmb = int(round(float(tr.get("tarama_mb", 0) or 0))); tsin = float(tr.get("sinir_mb", 0) or 0)
         dolu = bool(k.get("doldu") or k.get("durdu")) and not a.get("kapali")
+        if not SN.acik(): sinir = tsin = 0.0; dolu = False        # genel sınırlar kapalı: sayaç görünür, sınır/uyarı yok
         if not dolu: self._onz_sinir_bildirildi = False
         elif not self._onz_sinir_bildirildi: self._onz_sinir_toast()
+        t_dolu = bool(tsin and tmb >= tsin); t_yakin = bool(tsin and tmb >= .8 * tsin)
+        ipucu = (f"Bugün önizleme {nk(mb)} MB · tarama {nk(tmb)} MB.\nÖnizleme sınırı: {nk(sinir) + ' MB' if sinir else 'yok'} · "
+                 f"Tarama sınırı: {(f'{tsin / 1000:g} GB' if tsin >= 1000 else f'{nk(tsin)} MB') if tsin else 'yok'}. "
+                 + ("Sıfırlanma: gece 00:00. Ayar için tıkla." if SN.acik() else "İndirme ve veri sınırları kapalı (Ayarlar → Sınırlar)."))
         c.cerceve_uyari(False)
-        if a.get("kapali"):
-            c.ayarla("Önizleme kapalı", "kapali", "Canlı önizleme kapalı; veri harcanmıyor. Açmak için tıkla.", "eye-off", kisa="Kapalı")
-        elif dolu:
-            c.ayarla("Sınır doldu" if dar else "Önizleme durdu · sınır doldu", "uyari", "Günlük önizleme sınırı doldu; yarın 00:00'da yeniden başlar. Chat ve kesit etkilenmez.", "gauge", kisa="Sınır doldu"); c.cerceve_uyari(True)
-        elif sinir:
-            c.ayarla(f"Önizleme {sn} / {int(sinir):,} MB".replace(",", ".") if not dar else f"{sn} MB", "uyari" if mb >= .9 * sinir else "normal", ipucu + f" Sınır: {int(sinir)} MB.", "eye", kisa=f"{sn} MB")
-        else:
-            c.ayarla(f"{sn} MB" if dar else f"Bugün önizleme {sn} MB", "normal", ipucu, "eye", kisa=f"{sn} MB")
+        on = "Önizleme kapalı" if a.get("kapali") else (f"Önizleme {nk(mb)} MB" if dar else f"Bugün önizleme {nk(mb)} MB")
+        tam = f"{on} · tarama {nk(tmb)} MB"; kisa = f"{nk(mb)} / {nk(tmb)} MB" if not a.get("kapali") else f"{nk(tmb)} MB"
+        if t_dolu: c.ayarla("Tarama sınırı doldu" if not dar else "Tarama sınırı doldu", "hata", ipucu + "\nGünlük tarama sınırı doldu; yarın devam eder. Chat ve kesit etkilenmez.", "gauge", kisa="Sınır doldu")
+        elif dolu: c.ayarla("Önizleme durdu · sınır doldu" if not dar else "Sınır doldu", "uyari", ipucu + "\nGünlük önizleme sınırı doldu; yarın 00:00'da yeniden başlar. Chat ve kesit etkilenmez.", "gauge", kisa="Sınır doldu"); c.cerceve_uyari(True)
+        else: c.ayarla(tam, "uyari" if (t_yakin or (sinir and mb >= .8 * sinir)) else "normal", ipucu, "eye-off" if a.get("kapali") else "eye", kisa=kisa)
         self._ust_sigdir()
+
+    def _ilk_acilis(self):
+        """İlk açılışta sihirbaz (v3.5). Engellemez (pencereye bağlı, kapatılabilir); testlerde/taklitte OLAYANI_SIHIRBAZ=1 ile açılır."""
+        try:
+            ort = os.environ.get("OLAYANI_SIHIRBAZ")
+            if ort == "0" or not shiboken6.isValid(self): return
+            if ort != "1" and (getattr(self.depo, "taklit", False) or "pytest" in sys.modules or os.environ.get("QT_QPA_PLATFORM") == "offscreen"): return
+            from . import sihirbaz
+            if sihirbaz.ilk_acilis_gerekli(): sihirbaz.sihirbazi_ac(self, ilk=True)
+        except Exception as e:
+            print(f"[sihirbaz] açılamadı: {e}", file=sys.stderr)
 
     def olay_ac_arg(self, arg):
         """`--olay <tarih>/<no>` (bildirim eylemi): pencereyi öne getirir, olayın detayını açar."""
@@ -682,12 +738,11 @@ class AnaPencere(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        if hasattr(self, "nav"): self._menu_uygula()
         if not hasattr(self, "_boyut_t"):                       # yeniden düzen birleştirilir: sürükleme sırasında ağır iş yok
             self._boyut_t = QTimer(self); self._boyut_t.setSingleShot(True); self._boyut_t.setInterval(30); self._boyut_t.timeout.connect(self._boyut_degisti)
         self._boyut_t.start()
         self._zil_yerlestir()
-        if self._mini_oynatici is not None and self._mini_oynatici.mini:
-            QTimer.singleShot(0, self._mini_oynatici._mini_koseye)
     def _boyut_degisti(self):
         if not shiboken6.isValid(self) or self.isMinimized(): return
         for c in self.cipler.values(): c._anahtar = None          # genişlik değişti: çipler yeniden yazılsın
@@ -732,15 +787,7 @@ class AnaPencere(QWidget):
                 for u in list(d.uyarilar)[-5:][::-1]:
                     r = etiket(f"{B.saat(u.zaman, False)}  {u.baslik}", "kucuk", T.YAZI2, elide=True); r.setToolTip(u.metin); v.addWidget(r)
         elif k == "tunel":
-            v.addWidget(etiket("Tünel", "baslik2")); tn = d.tunel; ad = d.adres
-            adres = (ad.mevcut if ad and ad.mevcut else (tn.webhook_url if tn else None)) or "Henüz adres yok"
-            e = Elide(adres, orta=True); e.setStyleSheet(f"{T.tip_qss('mono')} background:{T.ZEMIN}; border-radius:8px; padding:8px 10px;"); v.addWidget(e)
-            if tn and tn.son_saglik: satir("Son sağlık testi", ("başarılı · " if tn.son_saglik.basarili else "başarısız · ") + B.goreli(tn.son_saglik.zaman))
-            satir("Durum", (tn.mesaj if tn else "Bilinmiyor"))
-            h = QHBoxLayout(); kp = Dugme("Kopyala", "ikincil", "copy", 36); kp.clicked.connect(lambda: (QGuiApplication.clipboard().setText(adres), kp.metin_ata("Kopyalandı ✓")))
-            ts = Dugme("Adresi test et", "ikincil", "refresh-cw", 36); h.addWidget(kp); h.addWidget(ts); h.addStretch(1); v.addLayout(h)
-            self.test_et = etiket("", "kucuk", T.YAZI2); self.test_et.setWordWrap(True); v.addWidget(self.test_et)
-            ts.clicked.connect(lambda: self._adres_test(ts))
+            self._baglanti_paneli(v, satir, d)
         elif k == "kesit":
             self._kesit_paneli(v)
         elif k == "kick":
@@ -751,6 +798,27 @@ class AnaPencere(QWidget):
             ist = self.depo.ist; v.addWidget(etiket("İstatistik", "baslik2"))
             if ist: satir("Bugün mesaj", B.kisa_sayi(ist.genel.bugun_mesaj)); satir("Kayıp (tahmini)", B.yuzde(ist.genel.kayip_orani)); satir("Bugün an", B.sayi(ist.genel.bugun_an_sayisi))
         p.goster(self.cipler.get(k) if self.cipler.get(k) and self.cipler[k].isVisible() else self.cipler["dinleyici"])
+
+    def _baglanti_paneli(self, v, satir, d):
+        """Bağlantı çipi paneli (v3.8): sağlayıcı, adres, sabit/değişken, son sağlık testi, abonelik, test + ayar düğmeleri."""
+        from .ortak.bilesenler2 import KopyalaAlani
+        b = self._bag or {}; tn = d.tunel; ad = {"posta": "Sabit adres", "ngrok": "ngrok", "cloudflared": "Geçici adres"}.get(b.get("saglayici"), None)
+        v.addWidget(etiket("Bağlantı", "baslik2"))
+        satir("Sağlayıcı", ad or "Henüz bağlı değil")
+        adres = b.get("adres") or (tn.webhook_url if tn else None)
+        if adres: v.addWidget(KopyalaAlani(adres))
+        else:
+            t = etiket("Bağlantı adresi henüz yok. Birkaç saniye içinde açılır; açılmazsa 'Bağlantıyı test et'e bas.", "kucuk", T.YAZI2); t.setWordWrap(True); v.addWidget(t)
+        if b: satir("Adres", "Sabit, değişmez" if b.get("sabit_mi") else "Her açılışta değişebilir")
+        if tn and tn.son_saglik: satir("Son sağlık testi", ("başarılı · " if tn.son_saglik.basarili else "başarısız · ") + B.goreli(tn.son_saglik.zaman))
+        ab = b.get("abonelik_ok")
+        satir("Kick aboneliği", "aktif" if ab else ("eksik, yenileniyor" if ab is False else "kontrol ediliyor"))
+        if b.get("uyari"):
+            t = etiket(b["uyari"], "kucuk", T.UYARI); t.setWordWrap(True); v.addWidget(t)
+        h = QHBoxLayout(); ts = Dugme("Bağlantıyı test et", "ikincil", "refresh-cw", 36); ay = Dugme("Ayarlar → Bağlantı", "hayalet", None, 36)
+        h.addWidget(ts); h.addWidget(ay); h.addStretch(1); v.addLayout(h)
+        self.test_et = etiket("", "kucuk", T.YAZI2); self.test_et.setWordWrap(True); v.addWidget(self.test_et)
+        ts.clicked.connect(lambda: self._adres_test(ts)); ay.clicked.connect(lambda: (self.panel.hide(), self.gezin("ayarlar", bolum="baglanti")))
 
     def _kesit_paneli(self, v):
         m = self.kesit.motor; k = self.kesit.kuyruk
@@ -783,7 +851,7 @@ class AnaPencere(QWidget):
             dugme("Ayarlar'dan Aç", "ikincil", lambda: self.gezin("ayarlar", bolum="kesit"))
         else:
             metin("Otomatik kesit çalışıyor. Yeni olaylar kendiliğinden iner.")
-            metin(f"Bu saat {k.saat_kullanim}/{k.saat_sinir} indirme · Bugün {k.bugun_inen} kesit")
+            metin(f"{SN.saat_metni(k.saat_kullanim, k.saat_sinir)} · Bugün {k.bugun_inen} kesit")
             dugme("Duraklat", "ikincil", lambda: kes(KD.motor_duraklat, "Duraklatılamadı"))
 
     def dugme_dinleme(self, boyut=40):
@@ -858,9 +926,9 @@ class AnaPencere(QWidget):
     # ------------------------------------------------------------ kısayollar, tepsi, kapanış
     def _kisayollar(self):
         def k(tus, fn): s = QShortcut(QKeySequence(tus), self); s.setContext(Qt.WindowShortcut); s.activated.connect(fn)
-        k("Ctrl+1", lambda: self.gezin("ana")); k("Ctrl+2", lambda: self.gezin("olaylar")); k("Ctrl+3", lambda: self.gezin("ayarlar"))
+        for i, kod in enumerate(("ana", "olaylar", "youtube", "gecmis", "ayarlar"), 1): k(f"Ctrl+{i}", lambda kod=kod: self.gezin(kod))
         k("Ctrl+Return", self.dinleme_degistir); k("Ctrl+Enter", self.dinleme_degistir); k("Ctrl+B", self.bildirimleri_ac)
-        k("F5", self.depo.yenile); k("Alt+Left", self.geri_git); k("Ctrl+Q", self.cik)
+        k("F5", self.depo.yenile); k("Alt+Left", self.geri_git); k("Ctrl+Q", self.close)
         k("Esc", self._esc)
 
     def _esc(self):
@@ -874,27 +942,38 @@ class AnaPencere(QWidget):
         try: return bool((self.depo.sv.ayarlari_oku().baslangic or {}).get(anahtar, varsayilan))
         except Exception: return varsayilan
 
+    def _arka_planda_mi(self):
+        """X'e basınca tepsiye mi inilir? Ayar açıkça kapatılmadıysa EVET (Steam gibi). servis varsayılanı False olduğundan config.yaml'a doğrudan bakılır."""
+        try:
+            import yaml
+            ham = yaml.safe_load((PROJE / "config.yaml").read_text(encoding="utf-8")) or {}
+            b = ham.get("baslangic") or {}
+            if "arka_planda" in b: return bool(b["arka_planda"])
+        except Exception: pass
+        return True
+
     def _tepsi_kur(self):
-        self.tepsi = None
+        self.tepsi = None; self._kapaniyor = False
         if not QSystemTrayIcon.isSystemTrayAvailable(): return
-        t = QSystemTrayIcon(tepsi_simgesi(T.KAPALI), self); t.setToolTip("Olay Anı"); m = QMenu()
-        m.addAction("Olay Anı'nı aç", self.one_getir); self.tepsi_dinle = m.addAction("Dinlemeyi başlat", self.dinleme_degistir); m.addSeparator(); m.addAction("Çık", self.cik)
+        t = QSystemTrayIcon(tepsi_simgesi(T.KAPALI), self); t.setToolTip("Olay Anı\ndinleyici kapalı"); m = QMenu()
+        self.tepsi_ac = m.addAction("Olay Anı'nı aç", self.one_getir); self.tepsi_dinle = m.addAction("Dinlemeyi başlat", self.dinleme_degistir); m.addSeparator()
+        self.tepsi_kapat = m.addAction("Tamamen kapat", self.tamamen_kapat); self._tepsi_menu = m
         t.setContextMenu(m); t.activated.connect(lambda r: self.one_getir() if r in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None); t.show(); self.tepsi = t
 
     def _tepsi_yaz(self):
-        if not self.tepsi or not self.depo.durum: return
+        if not self.tepsi or not self.depo.durum or self._kapaniyor: return
         d = self.depo.durum
         renk = {"calisiyor": T.CANLI, "aciliyor": T.BILGI, "hata": T.HATA_CERCEVE, "yanit_vermiyor": T.UYARI}.get(d.durum, T.KAPALI)
-        if d.adres and d.adres.degisti: renk = T.UYARI
+        if d.adres and d.adres.degisti and getattr(d.tunel, "saglayici", None) != "posta": renk = T.UYARI
         if renk != getattr(self, "_tepsi_renk", None): self._tepsi_renk = renk; self.tepsi.setIcon(tepsi_simgesi(renk))
         self.tepsi_dinle.setText("Dinlemeyi durdur" if d.calisiyor else "Dinlemeyi başlat")
-        self.tepsi.setToolTip("Olay Anı · " + {"calisiyor": "dinliyor", "aciliyor": "açılıyor", "hata": "hata"}.get(d.durum, "dinleyici kapalı"))
+        if d.durum == "calisiyor": metin = f"dinliyor · {sum(1 for a in self.depo.yayincilar if self.depo.canli_mi(a))} canlı"
+        elif d.durum == "hata": metin = ((d.hata_mesaji or d.mesaj or "hata").strip().replace("\n", " "))[:90]
+        else: metin = {"aciliyor": "açılıyor…", "yanit_vermiyor": "dinleyici yanıt vermiyor"}.get(d.durum, "dinleyici kapalı")
+        ipucu = f"Olay Anı\n{metin}"
+        if self.tepsi.toolTip() != ipucu: self.tepsi.setToolTip(ipucu)
 
     def one_getir(self, belirtec=None):
-        simdi = time.monotonic()
-        if not belirtec and simdi - getattr(self, "_son_one_getir", 0.0) < 2.0:
-            return            # art arda gelen "aç" istekleri (ör. döngüdeki başlatıcı) pencereyi titretmesin
-        self._son_one_getir = simdi
         self.show(); self.setWindowState(self.windowState() & ~Qt.WindowMinimized); self.raise_(); self.activateWindow()
         if belirtec:
             try: self.windowHandle().requestActivate()
@@ -904,64 +983,41 @@ class AnaPencere(QWidget):
         if self.tepsi: return True
         return False
 
+    def _soketi_birak(self):
+        sk = getattr(QApplication.instance(), "sunucu", None)
+        if sk is not None:
+            try: sk.close(); QLocalServer.removeServer(sk.serverName())
+            except Exception: pass
+
+    def hafife_gec(self):
+        """Pencere kapandı: ağır arayüz bellekten ÇIKAR, yerine hafif tepsi süreci (arayuz/tepsi_hafif.py) geçer; dinleme sürer."""
+        if self._kapaniyor: return
+        self._kapaniyor = True
+        self.depo.durdur_yoklama()
+        if self.tepsi: self.tepsi.hide()
+        self._soketi_birak()
+        ilk = not QSettings("OlayAni", "arayuz").value("tepsi/balon_gosterildi", False, type=bool)
+        _hafif_baslat(ilk)
+        QTimer.singleShot(0, QApplication.quit)
+
     def closeEvent(self, e):
-        if self._cikiyor or not self.tepsi or not self._baslangic_ayari("arka_planda", True):
-            self.depo.durdur_yoklama(); e.accept(); QApplication.quit(); return
-        e.ignore(); self.hide()
-        if not self._tepsi_bildirildi:
-            self._tepsi_bildirildi = True; self.tepsi.showMessage("Olay Anı", "Arka planda çalışıyor. Simgeye tıklayarak açabilirsin.", QSystemTrayIcon.Information, 4000)
+        if self._cikiyor or not self.tepsi or not self._arka_planda_mi() or QGuiApplication.instance().isSavingSession():
+            self.depo.durdur_yoklama(); self._soketi_birak(); e.accept(); QApplication.quit(); return
+        self.hafife_gec(); e.accept()                      # pencereyi Qt kendisi kapatır (closeEvent içinde elle hide() çağrılmaz)
+
+    def tamamen_kapat(self):
+        """Tepsi menüsü: arkadaki HER ŞEYİ (dinleyici, analiz, kesit motoru, tünel) durdurur, sonra uygulama çıkar. Alt süreçte, arayüz donmaz."""
+        if self._kapaniyor: return
+        self._kapaniyor = True; self.depo.durdur_yoklama()
+        if self.tepsi:
+            for a in (self.tepsi_ac, self.tepsi_dinle, self.tepsi_kapat): a.setEnabled(False)
+            self.tepsi.setToolTip("Olay Anı\nKapatılıyor…")
+        self.hide(); self._soketi_birak()
+        def bitti(_kod):
+            if self.tepsi: self.tepsi.hide()
+            self._cikiyor = True; QApplication.quit()
+        from .tepsi_hafif import kapat_islemi
+        self._kapat_islemi = kapat_islemi(self, ilerleme=lambda m: self.tepsi and self.tepsi.setToolTip(f"Olay Anı\nKapatılıyor… {m}"), bitti=bitti)
 
     def cik(self):
-        if self._cikiyor or getattr(self, "_cikis_basladi", False): return
-        self._cikis_basladi = True
-        log.info("Kullanıcı çıkışı istedi; uygulamaya ait arka plan servisleri kapatılıyor.")
-        if hasattr(self, "cikis_dugmesi"):
-            self.cikis_dugmesi.setEnabled(False); self.cikis_dugmesi.metin_ata("Kapatılıyor…"); self.cikis_dugmesi.setToolTip("Dinleyici ve arka plan servisleri kapatılıyor…")
-        self.depo.durdur_yoklama()
-
-        def servisleri_kapat():
-            hatalar = []
-            if not getattr(self.depo, "taklit", False):
-                sv = self.depo.sv
-                try:
-                    sonuc = sv.durdur(zaman_asimi=20)
-                    if not getattr(sonuc, "durdu", bool(sonuc)):
-                        if not sv.zorla_durdur(): hatalar.append("Dinleyici kapanmadı")
-                except Exception as e:
-                    log.exception("Çıkışta dinleyici kapatılamadı")
-                    hatalar.append(f"Dinleyici: {e}")
-                # Tünel tutucu bilerek AÇIK bırakılır: trycloudflare geçici tüneli bağlantı kesilince Cloudflare
-                # tarafından siliniyor; kapatılırsa webhook adresi değişir ve Kick ayarındaki URL bozulur.
-                # Gerekirse kullanıcı Ayarlar ekranından tüneli ayrıca kapatabilir.
-                for ad, fn in (("kesit servisi", getattr(sv, "kesit_motoru_durdur", None)),):
-                    if not fn: continue
-                    try:
-                        sonuc = fn(zaman_asimi=12)
-                        if sonuc is False: hatalar.append(f"{ad} kapanmadı")
-                    except Exception as e:
-                        log.exception("Çıkışta %s kapatılamadı", ad)
-                        hatalar.append(f"{ad}: {e}")
-            if self._cmd_ebeveyn_pid:
-                try:
-                    import psutil
-                    app = psutil.Process(os.getpid()); ebeveyn = app.parent()
-                    if ebeveyn and ebeveyn.pid == self._cmd_ebeveyn_pid and ebeveyn.name().casefold() == "cmd.exe":
-                        ebeveyn.terminate()
-                except Exception as e:
-                    log.warning("Uygulamayı başlatan CMD kapatılamadı: %s", e)
-            return hatalar
-
-        def calistir():
-            try: hatalar = servisleri_kapat()
-            except Exception as e:
-                log.exception("Uygulama kapatılırken servis temizliği başarısız")
-                hatalar = [str(e)]
-            self._cikis_temizligi_bitti.emit(hatalar)
-
-        threading.Thread(target=calistir, name="olayani-cikis", daemon=True).start()
-
-    def _cikis_tamamlandi(self, hatalar):
-        if hatalar: log.error("Bazı arka plan servisleri kapanamadı: %s", "; ".join(hatalar))
-        else: log.info("Arka plan servisleri kapandı; uygulamadan çıkılıyor.")
-        self._cikiyor = True
-        self.close()
+        self._cikiyor = True; self.close()

@@ -101,6 +101,7 @@ def test_kick_ac_url(detay, monkeypatch, gercek_kok):
 
 def test_anlar_listesi_ve_grafik_olaylari(detay):
     p, s = detay
-    assert len(s.satirlar) == 5
-    assert s.an_sayi.text() == "5 an"
+    n = len(p.depo.olaylar_of("rraenee"))          # veri (şablon) kaç olay taşıyorsa o kadar; satır sayısı = olay sayısı (en çok 20)
+    assert n >= 1 and len(s.satirlar) == min(n, 20)
+    assert s.an_sayi.text() == f"{n} an"
     assert len(s.graf._olaylar) >= 1 if hasattr(s.graf, "_olaylar") else True

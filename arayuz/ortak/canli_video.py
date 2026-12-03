@@ -1,4 +1,4 @@
-"""Canlı video: libmpv render API + QOpenGLWidget (Wayland/X11), Win32'te native HWND.
+"""Canlı video (docs/tasarim.md §17.1): libmpv render API + QOpenGLWidget (Wayland/X11, QtWebEngine YOK).
 CanliVideo   : 360p30 canlı akış kutusu; ses varsayılan KAPALI; hata/durumlar sessiz ve küçük.
 EslemeSeridi : "Görüntü canlıdan 6 sn geride · chat eşitlendi" şeridi.
 Kurallar: mpv yalnız detay açık + pencere görünürken VAR; gizlenince/çıkınca/küçülünce TAMAMEN serbest bırakılır (bellek, veri).
@@ -7,13 +7,12 @@ import ctypes
 import logging
 import os
 import time
-from pathlib import Path
 import shiboken6
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QOpenGLContext, QPainter, QPixmap
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget, QPushButton, QComboBox
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget, QPushButton
 
 from . import tema as T
 from . import bicim as B
@@ -23,14 +22,6 @@ from .ikon import ikon, piksel
 from .avatar_gorsel import avatar_oku, avatar_sahne
 
 log = logging.getLogger("olayani.arayuz.canli_video")
-
-# Bu modül tek başına içe aktarılsa da paketlenmiş Windows libmpv'si bulunabilsin.
-_MPV_DLL_DIR = None
-if os.name == "nt":
-    _mpv_dll = Path(__file__).resolve().parents[2] / "paket" / "mpv-dev"
-    if (_mpv_dll / "libmpv-2.dll").is_file():
-        os.environ["PATH"] = str(_mpv_dll) + os.pathsep + os.environ.get("PATH", "")
-        _MPV_DLL_DIR = os.add_dll_directory(str(_mpv_dll))
 
 try:                                   # ÖNEMLİ: libmpv (sistem libav) Qt Multimedia'nın FFmpeg'inden ÖNCE yüklenmeli; yoksa libavutil
     import mpv as _mpv_onyukle         # sembolleri çakışır ve mpv "undefined symbol: av_gain_map_params_validate" ile açılmaz.
@@ -46,13 +37,12 @@ except Exception:                      # noqa — servis sürümü eskiyse: kend
         return " ".join(s.split())[:en_fazla]
     def _url_izinli(url): return str(url).startswith("https://")
 
-_PROJE = Path(__file__).resolve().parents[2]
-ONAR_KOMUTU = (f'"{_PROJE / ".venv/Scripts/python.exe"}" "{_PROJE / "kur.py"}" --onar'
-               if os.name == "nt" else ".venv/bin/python kur.py --onar")
+from arayuz.ortak.sistem import onar_komutu as _onar
+ONAR_KOMUTU = _onar()
 def _tem(s): return _tem_(s)
 
-ATLAMA_ARALIK_SN = 60          # iki canlıya-atlama arası en az
-GERIDE_ATLA_SN = 60            # tasarım: bu kadar geride kalırsa atla (servis 'atla' demese bile)
+ATLAMA_ARALIK_SN = 20          # iki canlıya-atlama arası en az
+GERIDE_ATLA_SN = 15            # tasarım: bu kadar geride kalırsa atla (servis 'atla' demese bile)
 TEKRAR_SN = (10, 20, 40, 60)   # bağlantı hatasında yeniden deneme aralıkları
 UZUN_SURDU_SN = 10
 VAZGEC_SN = 30                 # ilk kare bu sürede gelmezse bağlantı hatası
@@ -126,29 +116,6 @@ class _Ekran(QOpenGLWidget):
         if shiboken6.isValid(self): self.update()
 
 
-class _WindowsEkran(QWidget):
-    """Win32'te mpv'yi kendi HWND'sine D3D11 ile gömer; QOpenGLWidget/Qt D3D11 karışımını kullanmaz."""
-    ilk_kare = Signal()
-    ctx_hazir = Signal()
-    ctx_hata = Signal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
-        self.setAttribute(Qt.WA_NativeWindow, True)
-        self.mpv = None
-
-    def mpv_ata(self, m):
-        self.mpv = m
-        QTimer.singleShot(0, self.ctx_hazir.emit)
-
-    def birak(self):
-        m, self.mpv = self.mpv, None
-        if m is not None:
-            try: m.terminate()
-            except Exception as e: log.info("mpv kapatılamadı: %s", _tem(e))
-
-
 # ============================================================================ kaplama (durum paneli)
 class _Panel(QWidget):
     """Video kutusunun ortasında sessiz durum metni (+ isteğe bağlı düğme). Çevrimdışıda soluk kapak arkada."""
@@ -206,17 +173,10 @@ class CanliVideo(QWidget):
         self._baglan_t = 0.0; self._son_tp = None; self._son_tp_t = 0.0; self._pdt = None; self._pdt_t = 0.0
         self._hata_n = 0; self._son_atlama = 0.0; self._atlaniyor = False; self._yok_gor = False
         self._gecici_acik = False; self.chat_zamani_kaynagi = None; self.hizali_chat = False
-        self.kalite = 720; self.duraklatildi = False
         self.setStyleSheet(f"background:{T.KART};")
         self.ekran = None            # QOpenGLWidget yalnız video gerçekten açılırken yaratılır (bellek; GL'siz ortamda uyarı yok)
         self.panel = _Panel(self); self.panel.dugme_basildi.connect(self._panel_dugme); self.panel.dugme2_basildi.connect(self.ayarlara_git)
         self.rozet = Rozet("Canlı", "canli", self); self.rozet.hide()
-        self.oynat_d = QPushButton(self); self.oynat_d.setFixedSize(36, 36); self.oynat_d.setCursor(Qt.PointingHandCursor)
-        self.oynat_d.setStyleSheet(f"QPushButton{{background:{T.PERDE_RGBA};border:none;border-radius:18px;}} QPushButton:hover{{background:rgba(0,0,0,210);}}")
-        self.oynat_d.setToolTip("Duraklat"); self.oynat_d.setAccessibleName("Videoyu duraklat"); self.oynat_d.setIcon(ikon("pause", 18, T.YAZI)); self.oynat_d.clicked.connect(self._duraklat_degistir); self.oynat_d.hide()
-        self.kalite_k = QComboBox(self); self.kalite_k.addItem("1080p", 1080); self.kalite_k.addItem("720p", 720)
-        self.kalite_k.setFixedSize(76, 32); self.kalite_k.setStyleSheet(f"QComboBox{{background:{T.PERDE_RGBA};color:{T.YAZI};border:0;border-radius:8px;padding:4px;}} QComboBox QAbstractItemView{{background:{T.KART};color:{T.YAZI};selection-background-color:{T.SARI};}}")
-        self.kalite_k.setToolTip("Video kalitesi"); self.kalite_k.currentIndexChanged.connect(self._kalite_degisti); self.kalite_k.hide()
         self.ses_d = QPushButton(self); self.ses_d.setFixedSize(36, 36); self.ses_d.setCursor(Qt.PointingHandCursor); self.ses_d.setFocusPolicy(Qt.TabFocus)
         self.ses_d.setStyleSheet(f"QPushButton{{background:{T.PERDE_RGBA}; border:none; border-radius:18px;}} QPushButton:hover{{background:rgba(0,0,0,210);}}"
                                  f"QPushButton:focus{{border:2px solid {T.SARI};}}")
@@ -234,11 +194,6 @@ class CanliVideo(QWidget):
         self.t = QTimer(self); self.t.setInterval(1000); self.t.timeout.connect(self._tik)
         self._tekrar_t = QTimer(self); self._tekrar_t.setSingleShot(True); self._tekrar_t.timeout.connect(self._dene)
         self._ses_yaz()
-        if os.name == "nt":
-            # Native mpv HWND'sinin üstünde denetimlerin z-sırasını koru.
-            for w in (self.panel, self.rozet, self.oynat_d, self.kalite_k, self.ses_d,
-                      self.tam_d, self.ses_k, self.ipucu):
-                w.setAttribute(Qt.WA_NativeWindow, True)
         kopru.gorunur_degisti.connect(self._gorunur)
         kopru.adres_degisti.connect(self._adres_tazelendi)
         kopru.durum_degisti.connect(self._servis_durum)
@@ -252,10 +207,9 @@ class CanliVideo(QWidget):
         if self.ekran is not None: self.ekran.setGeometry(r)
         self.panel.setGeometry(r)
         self.rozet.move(12, 12); self.ses_d.move(self.width() - 48, 12); self.tam_d.move(self.width() - 48 - 8 - 36, 12)
-        self.kalite_k.move(self.width() - 48 - 8 - 36 - 8 - 76, 14); self.oynat_d.move(12, self.height() - 48)
         self.ses_k.move(self.width() - 48 - 8 - 36 - 8 - 72, 20)
         self.ipucu.adjustSize(); self.ipucu.move((self.width() - self.ipucu.width()) // 2, self.height() - 28 - 16)
-        for w in (self.panel, self.rozet, self.ses_d, self.tam_d, self.ses_k, self.ipucu, self.oynat_d, self.kalite_k): w.raise_()
+        for w in (self.rozet, self.ses_d, self.tam_d, self.ses_k, self.ipucu): w.raise_()
 
     def hideEvent(self, e):
         super().hideEvent(e)
@@ -268,33 +222,9 @@ class CanliVideo(QWidget):
     def ac(self, kanal):
         """Yayıncı Detay açıldı: video başlar (izin/durum uygunsa). Yayıncı değişince ses yine kapalı başlar."""
         if kanal != self.kanal:
-            m = self._m()
-            if m is None:
-                self._durdur()
-            else:
-                # Yayıncılar arasında geçerken native MPV/ HWND'yi kapatıp hemen
-                # yeniden yaratmak hızlı gezinmede libmpv'nin kapanış iş parçacığıyla
-                # çakışabiliyor. Aynı oynatıcıyı tutup yeni URL gelince loadfile yap.
-                self._tok += 1; self._tekrar_t.stop(); self._aliniyor = False
-                self._atlaniyor = False; self._alinan = False
-                self._pdt = None; self._son_tp = None
-                self.oynat_d.hide(); self.kalite_k.hide()
-                try: m.pause = True
-                except Exception: pass
-            self.kanal = kanal; self._hata_n = 0; self._gecici_acik = False
+            self._durdur(); self.kanal = kanal; self._hata_n = 0; self._gecici_acik = False
             if _SES["kanal"] != kanal: _SES.update(acik=False, kanal=kanal)
             self._ses_yaz()
-            self._istek = True
-            if m is not None:
-                ay = self.kopru.ayar
-                durum = self._durum_metni()
-                yeniden_kullan = (self._izinli() and self.depo.canli_mi(kanal)
-                                  and not ay.get("kapali") and ay.get("detay_video", True)
-                                  and durum not in ("kapali", "detay_kapali", "sinir_doldu", "cevrimdisi"))
-                if not yeniden_kullan:
-                    self._durdur(); self._dene(); return
-                self._baglaniyor(); self._kanal_adresi_iste(kanal)
-                return
         self._istek = True; self._dene()
 
     def kapat(self):
@@ -360,51 +290,12 @@ class CanliVideo(QWidget):
             if shiboken6.isValid(self) and tok == self._tok and self._istek: self._hata(hata_metni(e), _tem(e))
         arka_plan(lambda: self._adres_iste(k), ok=ok, hata=hata)
 
-    def _kanal_adresi_iste(self, kanal):
-        """Mevcut MPV oturumunu koruyarak kanalın yeni akış adresini al."""
-        tok = self._tok = self._tok + 1; self._aliniyor = True
-        def ok(a):
-            if shiboken6.isValid(self) and tok == self._tok and self._istek:
-                self._aliniyor = False; self._adres_geldi(a)
-        def hata(e):
-            if shiboken6.isValid(self) and tok == self._tok and self._istek:
-                self._aliniyor = False; self._hata(hata_metni(e), _tem(e))
-        arka_plan(lambda: self._adres_iste(kanal), ok=ok, hata=hata)
-
-    def _adres_iste(self, k, kalite=None):
+    def _adres_iste(self, k):
         """İş parçacığında. [Videoyu aç] tek seferlik izni varsa zorla=True (servis eskiyse zarifçe düşer)."""
         if self._gecici_acik:
-            try: return self.sv.onizleme_adresi(k, zorla=True, kalite=kalite or self.kalite)
+            try: return self.sv.onizleme_adresi(k, zorla=True)
             except TypeError: pass
-        try: return self.sv.onizleme_adresi(k, kalite=kalite or self.kalite)
-        except TypeError: return self.sv.onizleme_adresi(k)
-
-    def _duraklat_degistir(self):
-        m = self._m()
-        if m is None: return
-        self.duraklatildi = not self.duraklatildi
-        try: m.pause = self.duraklatildi
-        except Exception: return
-        self.oynat_d.setIcon(ikon("play" if self.duraklatildi else "pause", 18, T.YAZI))
-        self.oynat_d.setToolTip("Devam et" if self.duraklatildi else "Duraklat")
-        self.oynat_d.setAccessibleName("Videoyu devam ettir" if self.duraklatildi else "Videoyu duraklat")
-
-    def _kalite_degisti(self, _index):
-        yeni = self.kalite_k.currentData()
-        if not yeni or yeni == self.kalite: return
-        self.kalite = int(yeni)
-        if self._m() is None: return
-        kanal = self.kanal; tok = self._tok
-        self._ip_goster(f"Kalite: {self.kalite}p")
-        def ok(a):
-            if not (shiboken6.isValid(self) and tok == self._tok and self._m() is not None): return
-            if not self._url_ok(a): return
-            try:
-                self._adres = a; self._m().loadfile(a["url"])
-                self._pdt = None; self._son_tp = None; self._son_tp_t = time.monotonic()
-                self._m().pause = self.duraklatildi
-            except Exception as e: log.info("kalite değişimi başarısız: %s", _tem(e))
-        arka_plan(lambda: self._adres_iste(kanal, self.kalite), ok=ok, hata=lambda e: log.info("kalite adresi alınamadı: %s", _tem(e)))
+        return self.sv.onizleme_adresi(k)
 
     def _cevrimdisi_goster(self, bitti=False):
         pm = None
@@ -428,53 +319,20 @@ class CanliVideo(QWidget):
 
     def _adres_geldi(self, a):
         self._adres = a
-        self._kalite_secimlerini_ata(a)
-        m = self._m()
-        if m is not None:
-            if not self._url_ok(a):
-                self._hata("Görüntü alınamadı.", "izin dışı adres"); return
-            try:
-                m.loadfile(a["url"]); m.pause = self.duraklatildi
-                self._son_tp = None; self._son_tp_t = time.monotonic(); self._baglan_t = time.monotonic()
-                return
-            except Exception as e:
-                self._hata("Görüntü alınamadı. Kendiliğinden yeniden denenecek.", _tem(e)); return
         try: self._mpv_ac(a)
         except Exception as e:      # noqa
             log.warning("mpv açılamadı: %s", _tem(e))
             if isinstance(e, (ImportError, OSError)): self._mpv_eksik()
             else: self._hata("Görüntü alınamadı. Kendiliğinden yeniden denenecek.", _tem(e))
 
-    def _kalite_secimlerini_ata(self, a):
-        secenekler = a.get("kaliteler") or [1080, 720]
-        self.kalite_k.blockSignals(True)
-        try:
-            while self.kalite_k.count(): self.kalite_k.removeItem(0)
-            for q in secenekler: self.kalite_k.addItem(f"{int(q)}p", int(q))
-            i = self.kalite_k.findData(self.kalite)
-            if i < 0: i = 0; self.kalite = int(self.kalite_k.itemData(i) or 720)
-            self.kalite_k.setCurrentIndex(i)
-        finally: self.kalite_k.blockSignals(False)
-
     def _mpv_ac(self, a):
         import mpv
         sec = dict(a.get("mpv") or {})
         for k in ("audio", "mute"): sec.pop(k, None)
-        # Ses kanalını her tıklamada aid=no/auto ile söküp yeniden seçmek Windows'ta
-        # libmpv'nin decoder iş parçacığında native çökmeye yol açabiliyor. Kanalı
-        # baştan hazır tut; kullanıcı kontrolü yalnız mute özelliğini değiştirsin.
-        sec["aid"] = "auto"; sec["mute"] = "yes"; sec.setdefault("hwdec", "no"); sec["osc"] = "no"
-        windows = os.name == "nt"
-        e = _WindowsEkran(self) if windows else _Ekran(self)
-        e.ilk_kare.connect(self._ilk_kare); e.setGeometry(self.rect()); e.show(); e.lower(); self.ekran = e
-        if windows:
-            # Qt 6, bu Windows kurulumunda D3D11 kompozisyonu kullanıyor ve
-            # libmpv'nin QOpenGLWidget render callback'i native access violation üretiyor.
-            sec["vo"] = "gpu"; sec["gpu_api"] = "d3d11"; sec["wid"] = str(int(e.winId()))
-        else:
-            sec["vo"] = "libmpv"
+        sec["aid"] = "no"; sec["vo"] = "libmpv"; sec.setdefault("hwdec", "no"); sec["osc"] = "no"
         ayik = os.environ.get("OLAYANI_MPV_LOG")          # hata ayıklama: OLAYANI_MPV_LOG=info
         m = mpv.MPV(log_handler=(lambda l, c, t: log.info("mpv[%s] %s", c, _tem(t))) if ayik else None, loglevel=ayik or "fatal", **{k: str(v) for k, v in sec.items() if str(v) != ""})
+        e = _Ekran(self); e.ilk_kare.connect(self._ilk_kare); e.setGeometry(self.rect()); e.show(); e.lower(); self.ekran = e
         url = a["url"]; tok = self._tok
         if not self._url_ok(a): raise RuntimeError("Adres izinli değil")
         e.ctx_hazir.connect(lambda: self._yukle(tok, url)); e.ctx_hata.connect(lambda t: tok == self._tok and self._hata("Görüntü alınamadı. Kendiliğinden yeniden denenecek.", t))
@@ -494,20 +352,14 @@ class CanliVideo(QWidget):
     def _yukle(self, tok, url):
         m = self._m()
         if tok != self._tok or m is None: return
-        try:
-            m.loadfile(url)
-            m.pause = self.duraklatildi
-            self.oynat_d.setIcon(ikon("play" if self.duraklatildi else "pause", 18, T.YAZI))
-            self.oynat_d.setToolTip("Devam et" if self.duraklatildi else "Duraklat")
+        try: m.loadfile(url)
         except Exception as ex: self._hata("Görüntü alınamadı. Kendiliğinden yeniden denenecek.", _tem(ex))
         self._son_tp = None; self._son_tp_t = time.monotonic(); self._baglan_t = time.monotonic()
     def _ilk_kare(self): pass       # render bağlamı yaratılınca ilk çizim video değil siyah karedir; gerçek başlangıcı _tik belirler
     def _oynuyor_basla(self):
         if self._m() is None: return
-        self._alinan = True; self._hata_n = 0; self.panel.hide(); self.rozet.show(); self.ses_d.show(); self.tam_d.show(); self.ses_k.setVisible(_SES["acik"]); self.oynat_d.show(); self.kalite_k.show()
-        # Windows'taki native mpv HWND'si üzerinde tıklanabilir denetimleri öne al.
-        for w in (self.rozet, self.oynat_d, self.kalite_k, self.ses_d, self.tam_d, self.ses_k, self.ipucu): w.raise_()
-        self._ses_yaz(); self.durum_degisti.emit("oynuyor"); self._hwdec_bildir()
+        self._alinan = True; self._hata_n = 0; self.panel.hide(); self.rozet.show(); self.ses_d.show(); self.tam_d.show(); self.ses_k.setVisible(_SES["acik"])
+        self.ipucu.raise_(); self._ses_yaz(); self.durum_degisti.emit("oynuyor"); self._hwdec_bildir()
 
     def _hwdec_bildir(self):
         """Oynatma başlayınca mpv'nin seçtiği donanım çözmeyi servise (log) bir kez bildirir."""
@@ -522,7 +374,6 @@ class CanliVideo(QWidget):
     def _durdur(self):
         self._tok += 1; self._aliniyor = False; self._atlaniyor = False
         self._alinan = False; self._pdt = None; self._son_tp = None
-        self.oynat_d.hide(); self.kalite_k.hide()
         if self.ekran is not None:
             e, self.ekran = self.ekran, None
             e.birak(); e.hide(); e.setParent(None); e.deleteLater()
@@ -560,7 +411,7 @@ class CanliVideo(QWidget):
     # ------------------------------------------------------------ 1 sn'lik döngü: konum, gecikme, atlama
     def _tik(self):
         m = self._m()
-        if m is None or self._aliniyor: return
+        if m is None: return
         simdi = time.monotonic()
         try:
             tp = m.time_pos; idle = bool(m.idle_active)
@@ -575,10 +426,8 @@ class CanliVideo(QWidget):
             log.info("akış bitti (%s): yeniden bağlanılıyor", self.kanal); self._durdur(); self._baglaniyor(); self._tekrar_t.start(1500); return
         if tp is None:
             self._pdt = None; self.geride_degisti.emit(None); return
-        if self.duraklatildi:
-            self._pdt = None; self.geride_degisti.emit(None); return
         if self._son_tp is None or tp != self._son_tp: self._son_tp, self._son_tp_t = tp, simdi
-        elif self._alinan and simdi - self._son_tp_t > 20: self._hata("Görüntü takıldı.", "time-pos ilerlemiyor"); return
+        elif self._alinan and simdi - self._son_tp_t > 8: self._hata("Görüntü takıldı.", "time-pos ilerlemiyor"); return
         try:
             cz = self.chat_zamani_kaynagi() if self.chat_zamani_kaynagi else None
             r = self.sv.onizleme_konum(self.kanal, float(tp), cz) if (cz and self.hizali_chat) else self.sv.onizleme_konum(self.kanal, float(tp))   # yerel hesap (ağ yok)
@@ -636,9 +485,8 @@ class CanliVideo(QWidget):
         m = self._m()
         if m is None: return
         try:
-            m.mute = not (_SES["acik"] and _SES["kanal"] == self.kanal)
-            if _SES["acik"] and _SES["kanal"] == self.kanal:
-                m.volume = _SES["ses"]
+            if _SES["acik"]: m.aid = "auto"; m.mute = False; m.volume = _SES["ses"]
+            else: m.mute = True; m.aid = "no"
         except Exception as e: log.info("ses ayarlanamadı: %s", _tem(e))      # noqa
 
     def _ses_yaz(self):

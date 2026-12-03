@@ -8,6 +8,7 @@ import logging
 import os
 import time
 
+from . import saglam
 from .izin import slug_gecerli
 from .kick_api import KOK
 from .yayin_bilgisi import thumb_url_guvenli_mi
@@ -32,7 +33,7 @@ def _meta():
 
 def _meta_yaz(m):
     KLASOR.mkdir(parents=True, exist_ok=True)
-    g = META.with_suffix(".tmp")
+    g = saglam.gecici_ad(META)
     g.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
     os.replace(g, META)
 

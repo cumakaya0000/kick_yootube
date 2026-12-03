@@ -8,13 +8,12 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QGraphicsDropShadowEffect,
-                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QRadioButton, QScrollArea, QPlainTextEdit, QSizePolicy, QSlider,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QGraphicsDropShadowEffect,
+                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QSlider,
                                QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 from PySide6.QtGui import QColor
 
@@ -28,13 +27,14 @@ from arayuz.ortak.ikon import ikon, piksel
 from arayuz import kesit_depo as KD
 from arayuz.ekranlar.ayarlar_kesit import KesitAyarMixin
 from arayuz.ekranlar.ayarlar_onizleme import OnizlemeAyarMixin
-from arayuz.ortak.calisanlar import arka_plan, hata_metni
-from olayani import youtube as YT, instagram as IG
+from arayuz.ekranlar.ayarlar_v3 import AyarV3Mixin
+from arayuz.ekranlar.ayarlar_kick import KickAyarMixin
 
 BOLUMLER = [("yayincilar", "Yayıncılar", "users"), ("tespit", "Tespit", "flame"), ("kesit", "Kesit", "scissors"), ("onizleme", "Önizleme", "eye"), ("gorseller", "Görseller", "images"),
             ("bildirimler", "Bildirimler", "bell"), ("indirme", "İndirme klasörleri", "download"),
-            ("youtube", "YouTube", "youtube"), ("instagram", "Instagram", "instagram"),
-            ("baslangic", "Başlangıç", "power"), ("ag", "Ağ", "wifi"), ("tunel", "Webhook / Tünel", "link"), ("hatalar", "Hata logları", "alert-triangle")]
+            ("baslangic", "Başlangıç", "power"), ("ag", "Ağ", "wifi"), ("tunel", "Tünel ayrıntıları", "globe"),
+            ("baglanti", "Bağlantı", "link"), ("kick", "Kick", "key-round"), ("sinirlar", "Sınırlar", "gauge"), ("youtube", "YouTube", "youtube"), ("gecmis", "Geçmiş", "history"), ("kayit", "Kayıt", "circle-dot"),
+            ("oto_edit", "Oto edit", "wand-2"), ("hakkinda_b", "Hakkında", "badge-info")]
 ESKI_ADLAR = {"webhook": "tunel", "tünel": "tunel", "esikler": "tespit", "gorsel": "gorseller"}
 BASIT = ["esik_kat", "min_mesaj", "sogume_sn", "once_sn", "sonra_sn"]
 PROXY_RE = re.compile(r"^https?://[A-Za-z0-9._-]+:\d{1,5}$")
@@ -43,7 +43,7 @@ BILDIRIM_ADLARI = [("ses", "Yeni an olunca ses çal", "Yeni bir an yakalanınca 
                    ("klip_sor", "Yeni klip bulununca sor", "İndirilenler klasörüne yeni klip inince hangi olaya ait olduğunu sorar."),
                    ("sessizlik_uyar", "Yayıncı sessizleşince uyar", "Canlı yayıncıdan 2 dakika mesaj gelmezse üstte uyarı çıkar.")]
 BASLANGIC_ADLARI = [("oturumda_baslat", "Bilgisayar açılınca Olay Anı'nı başlat", "Arka planda, sistem tepsisinde açılır."),
-                    ("dinlemeyi_baslat", "Açılınca dinlemeyi otomatik başlat", "Uygulama açılır açılmaz chat dinlemeye başlar."),
+                    ("dinlemeyi_baslat", "Açılınca dinlemeyi otomatik başlat", "Uygulama açılır açılmaz chat dinlemeye başlar; açıkken düşerse kendiliğinden yeniden başlar. 'Dinlemeyi durdur' ya da 'Tamamen kapat' dersen kendiliğinden AÇILMAZ."),
                     ("arka_planda", "Pencereyi kapatınca arka planda çalışsın", "Kapatınca uygulama tepsiye iner, dinleme sürer.")]
 
 
@@ -234,7 +234,7 @@ class _NickOnizleme(QFrame):
 
 
 # --------------------------------------------------------------------------- sayfa
-class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
+class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, AyarV3Mixin, KickAyarMixin, QWidget):
     def __init__(self, depo=None, pencere=None):
         super().__init__()
         self.depo, self.pencere = depo, pencere
@@ -251,8 +251,6 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         self._tunel_t = QTimer(self)
         self._tunel_t.setInterval(3000)
         self._tunel_t.timeout.connect(self._tunel_yokla)
-        self._hata_log_t = QTimer(self); self._hata_log_t.setInterval(2000); self._hata_log_t.timeout.connect(self._hata_log_yenile)
-        self._hata_log_imza = None
         self.setObjectName("AyarlarSayfasi")
         self._kur()
         QShortcut(QKeySequence("Ctrl+S"), self, self.kaydet, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -278,12 +276,11 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
             self._tunel_yokla()
         if getattr(self, "_aktif", "") == "ag":
             self._ag_ilk()
-        if getattr(self, "_aktif", "") == "hatalar":
-            self._hata_log_t.start(); self._hata_log_yenile(force=True)
+        self._v3_git(getattr(self, "_aktif", ""))
 
     def gizlendi(self):
         self._tunel_t.stop()
-        self._hata_log_t.stop()
+        self._v3_durdur()
         if self.degisiklik_var() and self.pencere is not None and hasattr(self.pencere, "toast"):
             self.pencere.toast("uyari", "Ayarlarda kaydedilmemiş değişiklik var", "Kaydetmek için Ayarlar'a dön.",
                                [("Ayarlar'a dön", lambda: self.pencere.gezin("ayarlar"))])
@@ -316,9 +313,16 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         ana.setSpacing(24)
         kok.addLayout(ana, 1)
         # sol alt menü
-        sol = QFrame()
-        self._nav_kutu = sol; self._nav_dar = None
-        sol.setFixedWidth(200)
+        sol = QWidget()
+        sol.setStyleSheet("background:transparent;")
+        sv_kaydir = QScrollArea()
+        sv_kaydir.setFrameShape(QFrame.Shape.NoFrame)
+        sv_kaydir.setWidgetResizable(True)
+        sv_kaydir.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sv_kaydir.setWidget(sol)
+        sv_kaydir.setStyleSheet("QScrollArea { background:transparent; border:none; }")
+        self._nav_kutu = sv_kaydir; self._nav_dar = None
+        sv_kaydir.setFixedWidth(200)
         sv = QVBoxLayout(sol)
         sv.setContentsMargins(0, 0, 0, 0)
         sv.setSpacing(4)
@@ -341,7 +345,7 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
             sv.addWidget(b)
             self.nav[slug] = b
         sv.addStretch()
-        ana.addWidget(sol)
+        ana.addWidget(sv_kaydir)
         # sağ: bölümler
         self.yigin = QStackedWidget()
         ana.addWidget(self.yigin, 1)
@@ -403,9 +407,8 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         self._baslangic_kur()
         self._ag_kur()
         self._tunel_kur()
-        self._youtube_kur()
-        self._instagram_kur()
-        self._hata_log_kur()
+        self._v3_kur()
+        self._kick_kur()
         for gl in self.sayfa.values():
             gl.addStretch(1)
         self.git("yayincilar")
@@ -425,160 +428,10 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
             self._tunel_t.stop()
         if slug == "ag" and self.isVisible():
             self._ag_ilk()
-        if slug == "hatalar" and self.isVisible():
-            self._hata_log_t.start(); self._hata_log_yenile(force=True)
-        else:
-            self._hata_log_t.stop()
         if slug == "onizleme" and self.isVisible():
             self._onz_yenile()
-        if slug == "youtube": self._youtube_durum_yaz()
-        if slug == "instagram": self._instagram_durum_yaz()
-
-    def _youtube_kur(self):
-        gl = self.sayfa["youtube"]
-        k = AyarBolumu("YouTube", "Google hesabını bağla ve kesitlerin otomatik yükleme tercihlerini buradan yönet.")
-        self.yt_durum = etiket("Bağlantı durumu okunuyor…", "govde", T.YAZI2)
-        k.ekle(self.yt_durum)
-        sat = QHBoxLayout(); self.yt_baglan = Dugme("Google hesabını bağla", "birincil", "link", 36); self.yt_baglan.clicked.connect(self._youtube_baglan); sat.addWidget(self.yt_baglan)
-        self.yt_yenile = Dugme("Durumu yenile", "ikincil", "refresh-cw", 36); self.yt_yenile.clicked.connect(self._youtube_durum_yaz); sat.addWidget(self.yt_yenile); sat.addStretch(1)
-        row = QWidget(); row.setLayout(sat); k.ekle(row)
-        self.yt_auto = QCheckBox("Kesit hazır olunca otomatik yükle"); self.yt_auto.setChecked(bool(YT.ayarlari_oku().get("otomatik"))); self.yt_auto.toggled.connect(self._youtube_otomatik); k.ekle(self.yt_auto)
-        self.yt_gor = QComboBox()
-        for label, value in (("Gizli", "private"), ("Liste dışı", "unlisted"), ("Herkese açık", "public")): self.yt_gor.addItem(label, value)
-        self.yt_gor.setCurrentIndex(max(0, self.yt_gor.findData(YT.ayarlari_oku().get("otomatik_gorunurluk", "private"))))
-        self.yt_gor.currentIndexChanged.connect(self._youtube_gorunurluk)
-        k.satir("Otomatik yükleme görünürlüğü", "Otomatik yüklenecek kesitlerin varsayılan görünürlüğü.", self.yt_gor)
-        gl.addWidget(k)
-
-    def _youtube_durum_yaz(self):
-        bagli = YT.bagli_mi()
-        self.yt_durum.setText("Google hesabı bağlı · YouTube yükleme hazır" if bagli else "Google hesabı bağlı değil · bağlamak için OAuth masaüstü istemci JSON dosyası gerekir.")
-        self.yt_baglan.metin_ata("Hesap izinlerini yenile" if bagli else "Google hesabını bağla")
-        self.yt_auto.blockSignals(True); self.yt_auto.setChecked(bool(YT.ayarlari_oku().get("otomatik"))); self.yt_auto.blockSignals(False)
-        self.yt_gor.blockSignals(True); self.yt_gor.setCurrentIndex(max(0, self.yt_gor.findData(YT.ayarlari_oku().get("otomatik_gorunurluk", "private")))); self.yt_gor.blockSignals(False)
-
-    def _youtube_baglan(self):
-        prefs = YT.ayarlari_oku(); path = prefs.get("client_secret", "")
-        if not path or not Path(path).is_file():
-            path, _ = QFileDialog.getOpenFileName(self, "Google OAuth masaüstü istemci JSON dosyasını seç", "", "JSON (*.json)")
-            if not path: return
-            YT.ayarlari_yaz(client_secret=path)
-        self.yt_baglan.setEnabled(False); self.yt_baglan.metin_ata("Google'a bağlanıyor…")
-        def ok(_): self.yt_baglan.setEnabled(True); self._youtube_durum_yaz(); self._youtube_sayfa_guncelle()
-        def err(e): self.yt_baglan.setEnabled(True); self.yt_baglan.metin_ata("Google hesabını bağla"); self.yt_durum.setText(hata_metni(e))
-        arka_plan(YT.baglan, ok=ok, hata=err)
-
-    def _youtube_otomatik(self, enabled):
-        YT.ayarlari_yaz(otomatik=bool(enabled), otomatik_baslangic=time.time() + 1 if enabled else 0)
-
-        self._youtube_sayfa_guncelle()
-
-    def _youtube_gorunurluk(self, *_):
-        YT.ayarlari_yaz(otomatik_gorunurluk=self.yt_gor.currentData())
-        self._youtube_sayfa_guncelle()
-
-    def _youtube_sayfa_guncelle(self):
-        sayfa = getattr(self.pencere, "sayfalar", {}).get("youtube") if self.pencere else None
-        if sayfa:
-            sayfa._otomatik = YT.ayarlari_oku()
-            sayfa.auto.blockSignals(True); sayfa.auto.setChecked(bool(sayfa._otomatik.get("otomatik"))); sayfa.auto.blockSignals(False)
-            sayfa._baglanti_yaz(); sayfa.yenile()
-
-    def _instagram_kur(self):
-        gl = self.sayfa["instagram"]
-        k = AyarBolumu("Instagram Reels", "Meta bağlantısını, profesyonel Instagram hesabını ve Facebook Sayfası seçimini yönet.")
-        self.ig_durum = etiket("Instagram hesabı durumu okunuyor…", "govde", T.YAZI2); k.ekle(self.ig_durum)
-        row = QHBoxLayout(); self.ig_meta = Dugme("Meta ayarları", "ikincil", "settings", 36); self.ig_meta.clicked.connect(self._instagram_meta); row.addWidget(self.ig_meta)
-        self.ig_baglan = Dugme("Instagram hesabını bağla", "birincil", "link", 36); self.ig_baglan.clicked.connect(self._instagram_baglan); row.addWidget(self.ig_baglan)
-        self.ig_yenile = Dugme("Durumu yenile", "ikincil", "refresh-cw", 36); self.ig_yenile.clicked.connect(self._instagram_durum_yaz); row.addWidget(self.ig_yenile); row.addStretch(1)
-        row_w = QWidget(); row_w.setLayout(row); k.ekle(row_w)
-        self.ig_hesap = QComboBox(); self.ig_hesap.currentIndexChanged.connect(self._instagram_hesap_sec); k.satir("Instagram profesyonel hesabı", "Bağlı Facebook Sayfasına ait yayın hesabını seç.", self.ig_hesap)
-        notu = etiket("Instagram Graph API için profesyonel hesap, bağlı Facebook Sayfası ve Meta izinleri gerekir.", "kucuk", T.YAZI3); notu.setWordWrap(True); k.ekle(notu)
-        gl.addWidget(k)
-        self._instagram_durum_yaz()
-
-    def _instagram_durum_yaz(self):
-        data = IG.hesap(); accounts = data.get("accounts", [])
-        self.ig_hesap.blockSignals(True); self.ig_hesap.clear()
-        if accounts:
-            self.ig_hesap.addItem("Instagram hesabı seç…", None)
-            for x in accounts: self.ig_hesap.addItem("@" + (x.get("username") or x.get("page_name") or "Instagram"), x.get("instagram_user_id"))
-            current = data.get("instagram_user_id"); ix = self.ig_hesap.findData(current)
-            if ix >= 0: self.ig_hesap.setCurrentIndex(ix)
-            self.ig_hesap.setEnabled(True)
-        else: self.ig_hesap.addItem("Bağlı hesap yok", None); self.ig_hesap.setEnabled(False)
-        self.ig_hesap.blockSignals(False)
-        if IG.bagli_mi():
-            self.ig_durum.setText("@" + (data.get("username") or "Instagram") + " · " + str(data.get("page_name", "Facebook Sayfası"))); self.ig_baglan.metin_ata("Hesapları yeniden bağla")
-        else:
-            self.ig_durum.setText("Instagram hesabı bağlı değil" if not accounts else "Bir Instagram hesabı seçilmeli"); self.ig_baglan.metin_ata("Instagram hesabını bağla")
-
-    def _instagram_meta(self):
-        from arayuz.ekranlar.instagram import MetaAyarDialog
-        if MetaAyarDialog(self).exec(): self.ig_durum.setText("Meta ayarları kaydedildi.")
-
-    def _instagram_baglan(self):
-        if not IG.ayarlari_oku().get("app_id") or not IG.ayarlari_oku().get("app_secret"):
-            self._instagram_meta()
-            if not IG.ayarlari_oku().get("app_id"): return
-        self.ig_baglan.setEnabled(False); self.ig_baglan.metin_ata("Instagram’a bağlanıyor…")
-        def ok(_):
-            self.ig_baglan.setEnabled(True); self._instagram_durum_yaz()
-            sayfa = getattr(self.pencere, "sayfalar", {}).get("instagram") if self.pencere else None
-            if sayfa: sayfa._baglanti_yaz(); sayfa.yenile()
-        def err(e): self.ig_baglan.setEnabled(True); self.ig_baglan.metin_ata("Instagram hesabını bağla"); self.ig_durum.setText(hata_metni(e))
-        arka_plan(IG.baglan, ok=ok, hata=err)
-
-    def _instagram_hesap_sec(self, ix):
-        igid = self.ig_hesap.itemData(ix)
-        if igid:
-            try: IG.hesap_sec(igid); self._instagram_durum_yaz()
-            except Exception as e: self.ig_durum.setText(str(e))
-
-    def _hata_log_kur(self):
-        gl = self.sayfa["hatalar"]
-        gl.addWidget(etiket("Hata logları", "baslik2"))
-        aciklama = etiket("Uygulamanın yakaladığı Python, Qt ve arka plan işi hataları burada anlık görünür. Kayıtlar logs klasöründe döndürmeli olarak saklanır.", "govde", T.YAZI2)
-        aciklama.setWordWrap(True); gl.addWidget(aciklama)
-        satir = QHBoxLayout(); self.hata_log_durum = etiket("Kayıtlar okunuyor…", "kucuk", T.YAZI2); satir.addWidget(self.hata_log_durum, 1)
-        self.hata_log_yenile = Dugme("Yenile", "ikincil", "refresh-cw", 36); self.hata_log_yenile.clicked.connect(lambda: self._hata_log_yenile(force=True)); satir.addWidget(self.hata_log_yenile)
-        self.hata_log_kopyala = Dugme("Tümünü kopyala", "birincil", "copy", 36); self.hata_log_kopyala.clicked.connect(self._hata_log_kopyala); satir.addWidget(self.hata_log_kopyala)
-        gl.addLayout(satir)
-        self.hata_log_view = QPlainTextEdit(); self.hata_log_view.setReadOnly(True); self.hata_log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.hata_log_view.setPlaceholderText("Henüz hata kaydı yok."); self.hata_log_view.setMinimumHeight(480); self.hata_log_view.setMaximumBlockCount(2500)
-        gl.addWidget(self.hata_log_view)
-
-    def _hata_log_yenile(self, force=False):
-        from olayani import hata_log as HL
-        ana = HL.dosya_yolu(); yollar = [Path(str(ana) + f".{i}") for i in range(5, 0, -1)] + [ana]
-        imza = []
-        for yol in yollar:
-            try:
-                s = yol.stat(); imza.append((str(yol), s.st_size, s.st_mtime_ns))
-            except OSError:
-                imza.append((str(yol), 0, 0))
-        imza = tuple(imza)
-        if not force and imza == self._hata_log_imza: return
-        self._hata_log_imza = imza
-        tam = HL.tumunu_oku(); satirlar = tam.splitlines(); gorunen = "\n".join(satirlar[-2500:])
-        imlec = self.hata_log_view.verticalScrollBar(); alta_yakin = imlec.value() >= imlec.maximum() - 2
-        yeni = gorunen or "Henüz hata kaydı yok. Hatalar oluştuğunda bu alan kendiliğinden güncellenir."
-        if self.hata_log_view.toPlainText() != yeni:
-            self.hata_log_view.setPlainText(yeni)
-            if alta_yakin: imlec.setValue(imlec.maximum())
-        if satirlar:
-            self.hata_log_durum.setText(f"{len(satirlar):,} satır · en yeni {min(len(satirlar), 2500):,} satır ekranda · {ana}")
-        else:
-            self.hata_log_durum.setText("Henüz hata kaydı yok · kayıt dosyası hazır")
-        self.hata_log_kopyala.setEnabled(bool(tam))
-
-    def _hata_log_kopyala(self):
-        from olayani import hata_log as HL
-        metin = HL.tumunu_oku()
-        if not metin:
-            self.hata_log_durum.setText("Kopyalanacak hata kaydı yok."); return
-        QApplication.clipboard().setText(metin)
-        self.hata_log_durum.setText(f"{len(metin.splitlines()):,} satır panoya kopyalandı.")
+        self._v3_git(slug)
+        self._kick_git(slug)
 
     def _toast(self, tur, baslik, metin="", eylemler=None):
         if self.pencere is not None and hasattr(self.pencere, "toast"):
@@ -625,7 +478,7 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         for k in [x[0] for x in BILDIRIM_ADLARI]:
             self.kayitli["bildirim." + k] = bool((a.bildirim or {}).get(k, True))
         for k in [x[0] for x in BASLANGIC_ADLARI]:
-            self.kayitli["baslangic." + k] = bool(bas.get(k, False))
+            self.kayitli["baslangic." + k] = bool(bas.get(k, k == "dinlemeyi_baslat"))        # dinlemeyi otomatik başlat: varsayılan AÇIK
         self._kesit_yuklendi(kes, list(a.yayincilar))
         self._onizleme_yuklendi(onz)
         self._yayinci_listesi_yaz(a.yayincilar)
@@ -682,7 +535,7 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
     # ------------------------------------------------------------ 1) yayıncılar
     def _yayincilar_kur(self):
         gl = self.sayfa["yayincilar"]
-        self.yay_kart = AyarBolumu("Yayıncılar", "Chat'i dinlenecek Kick yayıncıları. Ekleme ve çıkarma hemen uygulanır.")
+        self.yay_kart = AyarBolumu("Yayıncılar", "Chat'i dinlenecek Kick yayıncıları. Ekleme ve çıkarma hemen uygulanır; yeni yayıncının chat'i birkaç saniyede kendiliğinden dinlenmeye başlar.")
         self.yay_liste = QVBoxLayout()
         self.yay_liste.setSpacing(0)
         self.yay_kart.layout_().addLayout(self.yay_liste)
@@ -700,6 +553,7 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         self.yay_kart.layout_().addLayout(ekle)
         self.yay_hata = _HataEtiketi()
         self.yay_kart.layout_().addWidget(self.yay_hata)
+        self._yayinci_onay_kur()
         self.yay_kart.layout_().addSpacing(8)
         gl.addWidget(self.yay_kart)
 
@@ -763,45 +617,109 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         f.kur(av, ad, det, c2, c3, link)
         return f
 
+    def _yayinci_onay_kur(self):
+        """Doğrulama sonucu: Kick'te bulunan kanalın avatarı + adı ve 'Listeye ekle / Vazgeç' (ekleme onayı)."""
+        self.yay_onay = QFrame()
+        self.yay_onay.setObjectName("YayOnay")
+        self.yay_onay.setStyleSheet(f"QFrame#YayOnay {{ background:{T.YUKSELTILMIS}; border:1px solid {T.CIZGI_GUCLU}; border-radius:{T.R_KART}px; }}")
+        h = QHBoxLayout(self.yay_onay)
+        h.setContentsMargins(14, 10, 14, 10)
+        h.setSpacing(12)
+        self.yay_onay_av = QLabel()
+        self.yay_onay_av.setFixedSize(44, 44)
+        self.yay_onay_av.setStyleSheet("border:none; background:transparent;")
+        h.addWidget(self.yay_onay_av)
+        m = QVBoxLayout()
+        m.setSpacing(2)
+        self.yay_onay_ad = etiket("", "govde_k", T.YAZI, kelime=True)
+        self.yay_onay_alt = etiket("", "kucuk", T.YAZI2, kelime=True)
+        m.addWidget(self.yay_onay_ad)
+        m.addWidget(self.yay_onay_alt)
+        h.addLayout(m, 1)
+        self.yay_onay_ekle = dugme_kilitle(Dugme("Listeye ekle", "birincil", "plus", 36))
+        self.yay_onay_vazgec = dugme_kilitle(Dugme("Vazgeç", "hayalet", None, 36))
+        self.yay_onay_ekle.clicked.connect(self._yayinci_onayla)
+        self.yay_onay_vazgec.clicked.connect(self._yayinci_onay_kapat)
+        h.addWidget(self.yay_onay_ekle)
+        h.addWidget(self.yay_onay_vazgec)
+        self.yay_onay.hide()
+        self.yay_kart.layout_().addSpacing(8)
+        self.yay_kart.layout_().addWidget(self.yay_onay)
+        self._yay_aday = None
+
+    def _yayinci_onay_kapat(self):
+        self._yay_aday = None
+        self.yay_onay.hide()
+        self.yay_giris.setEnabled(True)
+        self.yay_ekle_d.setEnabled(True)
+        self.yay_giris.setFocus()
+
     def _yayinci_ekle(self):
+        """1. adım: Kick'te ara (bekleme göstergesi). Bulunursa avatar + ad onay kartı çıkar; ekleme 2. adımda."""
         ad = self.yay_giris.text().strip()
         if not ad:
-            self.yay_hata.goster("Bir kullanıcı adı yaz.")
+            self.yay_hata.goster("Bir kullanıcı adı ya da kick.com bağlantısı yaz.")
             return
         self.yay_hata.goster("")
+        self.yay_onay.hide()
         self.yay_ekle_d.yukleniyor(True)
         self.yay_giris.setEnabled(False)
         self.yay_ekle_d.setText("Kick'te aranıyor…")
 
-        def ok(sonuc):
-            dog, _ = sonuc
+        def bitir():
             self.yay_ekle_d.yukleniyor(False)
             self.yay_ekle_d.setText("Ekle")
             self.yay_giris.setEnabled(True)
-            self.yay_giris.clear()
-            self.yay_durum[dog.ad] = "ok"
-            self._toast("basari", f"{B.gosterim_adi(dog.kullanici_adi or dog.ad)} bulundu ve eklendi")
-            self._liste_yenile()
-            if self.depo is not None and hasattr(self.depo, "yayinci_listesi_yenile"):
-                self.depo.yayinci_listesi_yenile()
+
+        def ok(d):
+            bitir()
+            if not d.bulundu:
+                self.yay_hata.goster(d.hata or f"Kick'te '{d.ad}' adlı kanal bulunamadı. Yazımı denetle ya da kick.com bağlantısını yapıştır.")
+                return
+            if d.ad in self._yay_slug:
+                self.yay_hata.goster(f"{B.gosterim_adi(d.ad)} zaten listede.")
+                return
+            self._yay_aday = d
+            self.yay_onay_av.setPixmap(avatar_pixmap(d.ad, 44))
+            self.yay_onay_ad.setText(B.gosterim_adi(d.kullanici_adi or d.ad))
+            self.yay_onay_alt.setText("Kick'te bulundu · şu an canlı" if d.canli else "Kick'te bulundu · şu an yayında değil")
+            self.yay_onay.show()
+            self.yay_giris.setEnabled(False)
+            self.yay_ekle_d.setEnabled(False)
 
         def hata(e):
-            self.yay_ekle_d.yukleniyor(False)
-            self.yay_ekle_d.setText("Ekle")
-            self.yay_giris.setEnabled(True)
+            bitir()
             self.yay_hata.goster(D.hata_metni(e))
-        D.arka(D.yayinci_ekle, ad, ok=ok, hata=hata)
+        D.arka(lambda a: self._kick_sv().yayinci_dogrula(a), ad, ok=ok, hata=hata)
+
+    def _yayinci_onayla(self):
+        d = self._yay_aday
+        if d is None:
+            return
+        self.yay_onay_ekle.yukleniyor(True)
+
+        def ok(sonuc):
+            self.yay_onay_ekle.yukleniyor(False)
+            self.yay_giris.clear()
+            self._yayinci_onay_kapat()
+            self.yay_durum[d.ad] = "ok"
+            self._toast("basari", f"{B.gosterim_adi(d.kullanici_adi or d.ad)} eklendi", "Chat'i birkaç saniyede dinlenmeye başlar; yeniden başlatmak gerekmez.")
+            self._liste_yenile()
+
+        def hata(e):
+            self.yay_onay_ekle.yukleniyor(False)
+            self._yayinci_onay_kapat()
+            self.yay_hata.goster(D.hata_metni(e))
+        D.arka(lambda a: self._kick_sv().yayinci_ekle(a), d.ad, ok=ok, hata=hata)
 
     def _yayinci_cikar(self, slug):
-        if not Onay.sor(self, f"{B.gosterim_adi(slug)} listeden çıkarılsın?", "Eski kayıtları silinmez.", "Vazgeç", "Çıkar", True):
+        if not Onay.sor(self, f"{B.gosterim_adi(slug)} listeden çıkarılsın?", "Chat'i artık dinlenmez. Eski kayıtlar, olaylar ve kesitler silinmez.", "Vazgeç", "Çıkar", True):
             return
 
         def ok(_):
-            self._toast("bilgi", f"{B.gosterim_adi(slug)} listeden çıkarıldı")
+            self._toast("bilgi", f"{B.gosterim_adi(slug)} listeden çıkarıldı", "Eski kayıtlar silinmedi.")
             self._liste_yenile()
-            if self.depo is not None and hasattr(self.depo, "yayinci_listesi_yenile"):
-                self.depo.yayinci_listesi_yenile()
-        D.arka(D.yayinci_cikar, slug, ok=ok, hata=lambda e: self._toast("hata", "Çıkarılamadı", D.hata_metni(e)))
+        D.arka(lambda a: self._kick_sv().yayinci_cikar(a), slug, ok=ok, hata=lambda e: self._toast("hata", "Çıkarılamadı", D.hata_metni(e)))
 
     def _yayinci_dogrula(self, slug, dugme):
         dugme.yukleniyor(True)
@@ -813,12 +731,12 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         def hata(e):
             dugme.yukleniyor(False)
             self._toast("hata", "Doğrulanamadı", D.hata_metni(e))
-        D.arka(D.yayinci_dogrula, slug, ok=ok, hata=hata)
+        D.arka(lambda a: self._kick_sv().yayinci_dogrula(a), slug, ok=ok, hata=hata)
 
     def _liste_yenile(self):
         def ok(a):
             self._yayinci_listesi_yaz(a.yayincilar)
-        D.arka(D.ayarlari_oku, ok=ok)
+        D.arka(lambda: self._kick_sv().ayarlari_oku(), ok=ok)
 
     # ------------------------------------------------------------ 2) tespit
     def _tespit_kur(self):
@@ -1026,7 +944,7 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         gl = self.sayfa["baslangic"]
         k = AyarBolumu("Başlangıç")
         for anahtar, ad, ac in BASLANGIC_ADLARI:
-            an = Anahtar()
+            an = Anahtar(anahtar == "dinlemeyi_baslat")
             an.toggled.connect(self._kontrol)
             if anahtar == "oturumda_baslat" and not D.otomatik_baslat_destekli():
                 an.setEnabled(False)
@@ -1058,7 +976,7 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
         self.proxy_giris.setMinimumWidth(200); self.proxy_giris.setMaximumWidth(300)
         self.proxy_giris.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.proxy_giris.textChanged.connect(self._kontrol)
-        self.s_elle = k.satir("Proxy adresi (elle)", "Otomatik bulunamazsa kullanılır. Örnek: http://10.29.255.240:1080", self.proxy_giris)
+        self.s_elle = k.satir("Proxy adresi (elle)", "Otomatik bulunamazsa kullanılır. Örnek: http://10.0.0.1:1080", self.proxy_giris)
         s2 = self.s_elle
         self.proxy_hata = _HataEtiketi()
         k.layout_().addWidget(self.proxy_hata)
@@ -1255,8 +1173,10 @@ class AyarlarSayfasi(KesitAyarMixin, OnizlemeAyarMixin, QWidget):
             return
         self.b_yeniden.yukleniyor(True)
 
-        def ok(_):
+        def ok(r):
             self.b_yeniden.yukleniyor(False)
+            if isinstance(r, dict) and r.get("ok") is False:
+                self._toast("hata", "Tünel açılamadı", "Bağlantı servisi çalışmıyor; uygulamayı yeniden başlatınca açılır."); return
             self._toast("bilgi", "Tünel yeniden açılıyor", "Birkaç saniye sürebilir.")
             self._tunel_yokla()
 

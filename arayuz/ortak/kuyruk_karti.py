@@ -2,6 +2,7 @@
 import time
 import shiboken6
 
+from . import sinirlar as SN
 from .gorunur import Ertele
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QBoxLayout, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QProgressBar, QStackedWidget, QVBoxLayout, QWidget
@@ -132,6 +133,9 @@ class KuyrukKarti(Ertele, Kart):
 
     # ------------------------------------------------------------ yazma
     def _sira_yaz(self, k):
+        anahtar = (int(k.bekleyen_sayi or 0), tuple((x.get("tarih"), x.get("no"), x.get("sira"), x.get("puan"), x.get("yayinci")) for x in (k.siradakiler or [])))
+        if anahtar == getattr(self, "_sira_anahtar", None): return       # aynı sıra: satırlar yeniden yaratılmaz (göz kırpma yok)
+        self._sira_anahtar = anahtar
         for w in self._sira_w: w.setParent(None); w.deleteLater()
         self._sira_w = []; l = list(k.siradakiler or []); n = max(int(k.bekleyen_sayi or 0), len(l))
         self.sira_bas.setText(f"SIRADA ({B.kisa_sayi(n)})")
@@ -167,16 +171,16 @@ class KuyrukKarti(Ertele, Kart):
         self.sayfalar.setCurrentIndex(0)
         m = self.kd.motor; k = self.kd.kuyruk; a = k.aktif or {}
         ad, tur = _ROZET.get(m.durum, ("Çalışıyor", "canli")); self.rozet.ayarla(ad, tur)
-        sinir_dolu = k.saat_sinir and k.saat_kullanim >= k.saat_sinir
+        sinir_dolu = SN.acik() and k.saat_sinir and k.saat_kullanim >= k.saat_sinir
         cerceve = m.durum == "bekliyor_engel"
-        self.setStyleSheet(f"QFrame#Kart{{border:1px solid {T.UYARI_CERCEVE};}}" if cerceve else "")
+        self.setStyleSheet("QFrame#Kart{border:1px solid #FF9F4366;}" if cerceve else "")
         self._soluk.setOpacity(.7 if m.durum == "kapali" else 1.0)
         self._sira_yaz(k)
         # --- bugün
         self.g_sayi.setText(B.kisa_sayi(k.bugun_inen)); self.g_ad.setText("kesit indi")
         alt = boyut_metni(k.bugun_boyut_bayt) + (f" · {B.kisa_sayi(k.bugun_basarisiz)} başarısız" if k.bugun_basarisiz else "")
         self.g_alt.setText(alt)
-        self.g_saat.setText(f"Bu saat {B.kisa_sayi(k.saat_kullanim)}/{B.kisa_sayi(k.saat_sinir)} indirme")
+        self.g_saat.setText(SN.saat_metni(k.saat_kullanim, k.saat_sinir, B.kisa_sayi))
         self.g_saat.setStyleSheet(f"color:{T.UYARI if sinir_dolu else T.YAZI2}; {T.tip_qss('kucuk')}")
         # --- şu an inen
         if m.durum == "hata":
@@ -211,6 +215,8 @@ class KuyrukKarti(Ertele, Kart):
         self.satir.setDirection(QBoxLayout.TopToBottom if dar else QBoxLayout.LeftToRight)
         for a in self._ayiraclar: a.setVisible(not dar)
         self.satir.setSpacing(14 if dar else 0)
+        self.s1.setFixedHeight(92) if dar else (self.s1.setMinimumHeight(0), self.s1.setMaximumHeight(16777215))   # dar: metin satır sayısı kartı uzatıp kısaltmaz
+        self.h2.setMinimumHeight(96 if dar else 0)
         if dar: self.setMinimumHeight(0); self.setMaximumHeight(16777215)
         else: self.setFixedHeight(120)
         self.sinif_ata(self._sinif)

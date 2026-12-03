@@ -1,5 +1,4 @@
 """Ölçüm yardımcıları: tepe VRAM (nvidia-smi örnekleme) ve tepe RSS (/proc VmHWM)."""
-import os
 import subprocess
 import threading
 import time
@@ -42,18 +41,5 @@ class VramIzleyici:
 
 def tepe_rss_mb(pid=None):
     """Sürecin yaşam boyu tepe RSS'i (VmHWM), MB."""
-    if os.name == "nt":
-        try:
-            import psutil
-            p = psutil.Process(int(pid)) if pid else psutil.Process()
-            info = p.memory_info()
-            return int(getattr(info, "peak_wset", info.rss) / 1048576)
-        except Exception:
-            return 0
-    try:
-        for s in open(f"/proc/{pid or 'self'}/status"):
-            if s.startswith("VmHWM"):
-                return int(s.split()[1]) // 1024
-    except OSError:
-        pass
-    return 0
+    from .. import sistem
+    return int(sistem.surec_rss_mb(pid or "self", tepe=True))

@@ -6,6 +6,16 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtWidgets import QLabel
 
+@pytest.fixture(autouse=True)
+def _genel_sinirlar_acik(gercek_kok):
+    """Bu testler günlük MB alanını sınar; o alan yalnız genel 'İndirme ve veri sınırları' AÇIKKEN görünür (3 Aralık)."""
+    from arayuz.ortak import sinirlar as SN
+    import re
+    y = gercek_kok.root / "config.yaml"; t = y.read_text(encoding="utf-8") if y.exists() else ""
+    t = re.sub(r"(?m)^sinirlar:.*(?:\n[ \t]+.*)*\n?", "", t) + "\nsinirlar:\n  acik: true\n"          # servis de açık görsün (çip yoklaması)
+    y.write_text(t, encoding="utf-8"); SN.ata(True); yield; SN.ata(False)
+
+
 
 def _metin(w):
     return " ".join(l.text() for l in w.findChildren(QLabel) if l.text())
@@ -126,25 +136,25 @@ def _yaz(cp, ayar=None, kul=None, dar=False):
 
 
 def test_cip_sinirsiz_metin(cip):
-    assert _yaz(cip, {"kapali": False, "gunluk_sinir_mb": None}, {"bugun_mb": 141.6}) == "Bugün önizleme 142 MB"
+    assert _yaz(cip, {"kapali": False, "gunluk_sinir_mb": None}, {"bugun_mb": 141.6}) == "Bugün önizleme 142 MB · tarama 0 MB"
     assert cip.c._ton == "normal"
 
 
 def test_cip_sinirli_ve_yuzde90_turuncu(cip):
-    assert _yaz(cip, {"kapali": False, "gunluk_sinir_mb": 500}, {"bugun_mb": 142, "sinir_mb": 500}) == "Önizleme 142 / 500 MB"
-    assert cip.c._ton == "normal"
-    _yaz(cip, None, {"bugun_mb": 450, "sinir_mb": 500}); assert cip.c._ton == "uyari"
-    _yaz(cip, None, {"bugun_mb": 449, "sinir_mb": 500}); assert cip.c._ton == "normal"
+    assert _yaz(cip, {"kapali": False, "gunluk_sinir_mb": 500}, {"bugun_mb": 142, "sinir_mb": 500}) == "Bugün önizleme 142 MB · tarama 0 MB"       # v3.8: tek veri çipi; sınır ipucunda
+    assert cip.c._ton == "normal" and "Önizleme sınırı: 500 MB" in cip.c.toolTip()
+    _yaz(cip, None, {"bugun_mb": 400, "sinir_mb": 500}); assert cip.c._ton == "uyari"      # v3.8: %80 ve üstü turuncu
+    _yaz(cip, None, {"bugun_mb": 399, "sinir_mb": 500}); assert cip.c._ton == "normal"
 
 
 def test_cip_kapali_ve_dar_mod_ve_tooltip(cip):
-    assert _yaz(cip, {"kapali": True}, {"bugun_mb": 5}) == "Önizleme kapalı"
-    assert "kapalı" in cip.c.toolTip()
+    assert _yaz(cip, {"kapali": True}, {"bugun_mb": 5}) == "Önizleme kapalı · tarama 0 MB"
+    assert cip.c._ik == "eye-off"
     _yaz(cip, {"kapali": False, "gunluk_sinir_mb": None}, {"bugun_mb": 142}, dar=True)
-    assert cip.c._m == "142 MB" and cip.c._ik == "eye"
-    assert "Bugün önizleme için harcanan veri" in cip.c.toolTip()
+    assert cip.c._k == "142 / 0 MB" and cip.c._ik == "eye"        # v3.8: dar (XS) kısa metin "önizleme / tarama MB"
+    assert "Bugün önizleme 142 MB · tarama 0 MB" in cip.c.toolTip()
     _yaz(cip, {"gunluk_sinir_mb": 500}, {"bugun_mb": 142, "sinir_mb": 500}, dar=True)
-    assert cip.c._m == "142 MB" and "Sınır: 500 MB" in cip.c.toolTip()
+    assert cip.c._k == "142 / 0 MB" and "Önizleme sınırı: 500 MB" in cip.c.toolTip()
 
 
 def test_cip_sinir_doldu_metni_ve_tek_toast(cip):
@@ -162,9 +172,9 @@ def test_cip_sinir_doldu_metni_ve_tek_toast(cip):
 
 def test_cip_kopru_sinyalleri_gunceller(cip):
     cip.k.kullanim_degisti.emit({"bugun_mb": 77, "sinir_mb": 0}); cip.q.wait(50)
-    assert cip.c._m == "77 MB"          # 1280 genişlikte çip dar modda
+    assert cip.c._m == "Önizleme 77 MB · tarama 0 MB"          # 1280 genişlikte çip dar modda (v3.8 veri çipi)
     cip.k.ayar_degisti.emit({"kapali": True}); cip.q.wait(50)
-    assert cip.c._m == "Önizleme kapalı"
+    assert cip.c._m == "Önizleme kapalı · tarama 0 MB"
 
 
 def test_cip_tiklayinca_ayarlar_onizleme(cip):
@@ -273,6 +283,13 @@ def test_hata_metinlerinde_url_ve_jeton_gorunmez(video_gercek, caplog):
     v._tekrar_t.stop()
 
 
+def onar_komutu():
+    """Kopyalanan komut: işletim sistemine uygun (mutlak) venv python yolu + 'kur.py --onar' (olayani.sistem.venv_arac)."""
+    from arayuz.ortak.sistem import onar_komutu as k
+    c = k(); assert c.endswith(" kur.py --onar") and "python" in c
+    return c
+
+
 def test_mpv_yok_program_eksik_ve_komut_kopyala(video_gercek):
     from PySide6.QtGui import QGuiApplication
     v, q, g = video_gercek.v, video_gercek.q, video_gercek
@@ -281,7 +298,7 @@ def test_mpv_yok_program_eksik_ve_komut_kopyala(video_gercek):
     assert "Canlı video için gereken program eksik" in _panel(v) and "kur.py --onar" in _panel(v)
     assert v.panel.dugme.isVisibleTo(v) and v.panel.dugme.text().strip() == "Komutu kopyala"
     v.panel.dugme.click(); q.wait(100)
-    assert QGuiApplication.clipboard().text() == ".venv/bin/python kur.py --onar"
+    assert QGuiApplication.clipboard().text() == onar_komutu()
     assert v.panel.dugme.text().strip() == "Kopyalandı"
     q.wait(2300); assert v.panel.dugme.text().strip() == "Komutu kopyala"
 
@@ -304,7 +321,7 @@ def test_bant_kesit_programi_eksik_komutu_kopyala(pencere_yap, qtbot):
     dugme = next(x for x in satir.findChildren(QPushButton) if x.text().strip() == "Komutu kopyala")
     assert not any(x.text().strip() == "Devam Et" for x in satir.findChildren(QPushButton))
     dugme.click(); qtbot.wait(100)
-    assert dugme.text() == "Kopyalandı ✓" and QGuiApplication.clipboard().text() == ".venv/bin/python kur.py --onar"
+    assert dugme.text() == "Kopyalandı ✓" and QGuiApplication.clipboard().text() == onar_komutu()
     qtbot.wait(2300); assert dugme.text() == "Komutu kopyala"
     satir.deleteLater()
 

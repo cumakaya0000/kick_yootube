@@ -18,6 +18,34 @@ from types import SimpleNamespace
 import pytest
 
 sys.dont_write_bytecode = True
+os.environ["OLAYANI_BILDIRIM_YOK"] = "1"      # testler gerçek masaüstüne bildirim yollamasın (3 Aralık: sahte "adres değişti" bildirimi)
+# /tmp RAM'de (tmpfs): geçici test kopyaları diske yazılır
+_TEST_TMP = os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", os.path.expanduser("~/.cache/olayani_pytest"))
+os.makedirs(_TEST_TMP, exist_ok=True)
+
+
+def _kalan_surecleri_kapat(taban):
+    """Testin ayrı grupta başlattığı süreçler (OLAYANI_KOK'u bu oturumun geçici klasöründe) arkada kalmasın."""
+    try:
+        from olayani import sistem
+        for pid in sistem.surec_pidleri():
+            if pid != os.getpid() and str((sistem.surec_ortam(pid) or {}).get("OLAYANI_KOK") or "").startswith(taban):
+                sistem.surec_sonlandir_sonuc(pid)
+    except Exception:
+        pass
+
+
+def pytest_unconfigure(config):
+    """Bu oturumun geçici klasörünü sil (yüzlerce MB birikmesin)."""
+    try:
+        taban = config._tmp_path_factory._basetemp
+        if taban and str(taban).startswith(_TEST_TMP):
+            _kalan_surecleri_kapat(str(taban) + os.sep)
+            shutil.rmtree(taban, ignore_errors=True)
+    except AttributeError:
+        pass
+
+
 GERCEK_KOK = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(GERCEK_KOK))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,6 +56,10 @@ ag:
   # proxy yorumu korunmalı
   proxy_kullan: false
   proxy: "http://10.0.0.1:1080"
+
+# Sınır davranışlarını sınayan testler için açık (gerçek varsayılan: kapalı → test_sinirlar_kick_tailscale)
+sinirlar:
+  acik: true
 
 # Kick kullanıcı adları
 yayincilar:

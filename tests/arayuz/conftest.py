@@ -24,12 +24,14 @@ import pytest
 from PySide6.QtCore import QThreadPool, QtMsgType, qInstallMessageHandler
 
 GERCEK_KOK = Path(__file__).resolve().parents[2]
-SS_KLASOR = Path("/tmp/claude-1000/-home-birdost-Desktop-PROJELER-Olay-Ani-otomasyon/9ae39c0a-fe72-485e-aa42-be2d608fcaac/scratchpad/ss_test")
+import tempfile
+SS_KLASOR = Path(os.environ.get("OLAYANI_TEST_GORSEL") or tempfile.gettempdir()) / "olayani_test_gorsel" / "ss_test"     # kişisel yol yok: ortam değişkeni ya da sistem geçici klasörü
 
 # Bilinen zararsız offscreen/font gürültüsü (gerçek sorun sayılmaz)
 GURULTU = ("Populating font family aliases", "This plugin does not support propagateSizeHints",
            "This plugin does not support grabbing the keyboard", "QSystemTrayIcon::setVisible: No Icon set",
-           "Could not load the Qt platform plugin", "QFontDatabase: Cannot find font directory")
+           "Could not load the Qt platform plugin", "QFontDatabase: Cannot find font directory", "systemTrayWindowChanged",
+           "Could not open media. FFmpeg error description: Invalid data found")   # şablondaki 1 KB sahte videolar gerçek oynatıcıya yüklenince
 
 _mesajlar = []
 _istisnalar = []
@@ -50,6 +52,19 @@ def qt_gozcu():
     yield
     shutil.rmtree(_CFG, ignore_errors=True)
     sys.excepthook = eski; threading.excepthook = eski_t; qInstallMessageHandler(None)
+
+
+@pytest.fixture(autouse=True)
+def bekci_kapali(monkeypatch):
+    """Testler gerçek dinleyiciyi/bekçiyi ASLA başlatmaz (olayani.bekci). Bekçiyi sınayan test pencerenin `_bekci_modulu`'nu sahteyle değiştirir."""
+    monkeypatch.setenv("OLAYANI_BEKCI", "0")
+
+
+@pytest.fixture(autouse=True)
+def ust_katman_hizli(monkeypatch):
+    """Üst katman (uyarı kartı) zamanları testte sıfır: 5 sn kararlılık / animasyon beklenmez (modüller her testte yeniden yüklendiğinden ortamla). Zaman davranışını
+    sınayan testler örnek üzerinde kendi değerini koyar."""
+    monkeypatch.setenv("OLAYANI_BANT_KARARLILIK_MS", "0"); monkeypatch.setenv("OLAYANI_BANT_ANIM_MS", "0")
 
 
 @pytest.fixture(autouse=True)
@@ -104,8 +119,9 @@ def sablon_kok(tmp_path_factory):
         if (GERCEK_KOK / yol).exists():
             shutil.copytree(GERCEK_KOK / yol, hedef / yol, copy_function=kopya)
     _sabitle(hedef)
-    if not list((hedef / "output").glob("*/sira.json")):   # gerçek output/ boş: sahte olaylar (tek yazma yeri: bu geçici kök)
+    if not (hedef / "output" / VERI_GUNU / "sira.json").exists():   # testlerin bağlı olduğu gün (2026-11-23) gerçek output/'ta yoksa (temizlik): sahte olaylar (tek yazma yeri: bu geçici kök)
         from sahte_cikti import sahte_cikti_uret
+        shutil.rmtree(hedef / "output", ignore_errors=True)          # sonradan oluşmuş gerçek günler (#005 çakışır) karışmasın: yalnız sahte gün
         sahte_cikti_uret(hedef)
     return hedef
 
@@ -285,4 +301,10 @@ def gercek_motor_onizleme_korumasi():
     once = (say("kesit.log", "kesit motoru başladı"), say("onizleme.log", "sahte=False"))
     yield
     sonra = (say("kesit.log", "kesit motoru başladı"), say("onizleme.log", "sahte=False"))
+    if sonra != once:
+        from olayani import sistem
+        for pid in sistem.surec_pidleri():              # kullanıcı bu sırada gerçek uygulamayı açtıysa satırlar onundur
+            k = sistem.surec_komut(pid) or []
+            if any(str(a).endswith("uygulama.py") and str(GERCEK_KOK) in str(a) for a in k) and pid != os.getpid():
+                return
     assert sonra == once, f"TEST GERÇEK MOTORU/ÖNİZLEMEYİ BAŞLATTI (kesit.log, onizleme.log satır sayısı {once} -> {sonra})"

@@ -12,7 +12,13 @@ from .kesim import segmentlerden_kes, dogrula
 from .ayar import AYAR, ayar_al
 from .arac import kesit_bilgisi, log, mp4_mu_gecerli
 
-__all__ = ["kesit_isle", "kesit_bilgisi", "mp4_mu_gecerli", "AYAR", "segmentlerden_kes", "dogrula", "kapak_uret"]
+def oto_edit_uret(*a, **k):
+    """Bkz. olayani.medya.oto_edit.oto_edit_uret (tembel içe aktarma)."""
+    from .oto_edit import oto_edit_uret as _f
+    return _f(*a, **k)
+
+
+__all__ = ["oto_edit_uret", "kesit_isle", "kesit_bilgisi", "mp4_mu_gecerli", "AYAR", "segmentlerden_kes", "dogrula", "kapak_uret"]
 
 
 def _simdi():

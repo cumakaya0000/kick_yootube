@@ -618,6 +618,11 @@ class Oynatici(QFrame):
         return f"{ifade(b, 'başlar')}, {ifade(e, 'biter')}"
 
     def _pencere_bilgisi_yaz(self):
+        self._pencere_bilgisi_yaz_ic()
+        if self.tam_aktif:                      # tam ekranda bilgi satırı geri gelmez (video bütün yüksekliği kullanır)
+            self.pencere_bilgi.hide()
+
+    def _pencere_bilgisi_yaz_ic(self):
         ps = getattr(self.d, "pencere_sonuc", None) or {}
         if self.sekme == "genis":
             g = (getattr(self.d, "pencere", None) or {}).get("genis") or {}
@@ -769,11 +774,8 @@ class Oynatici(QFrame):
         if ad == "varsayilan":
             y = self._hata_yol or self._yol or self._klip
             if y:
-                try:
-                    subprocess.Popen(["xdg-open", y] if sys.platform.startswith("linux") else (["open", y] if sys.platform == "darwin" else ["cmd", "/c", "start", "", y]),
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except OSError:
-                    pass
+                from arayuz.ortak.sistem import varsayilan_ile_ac
+                varsayilan_ile_ac(y)
             return
         self.istek.emit(ad)
 

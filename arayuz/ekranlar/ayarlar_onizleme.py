@@ -160,7 +160,8 @@ class OnizlemeAyarMixin:
         self._onz_hata_et[anahtar] = h
 
     def _onz_sinir_gorunum(self, *_):
-        a = self.an_onz_sinir.isChecked()
+        from arayuz.ortak import sinirlar as SN
+        a = self.an_onz_sinir.isChecked() and SN.acik()          # genel sınırlar kapalıyken günlük MB alanı yerine "Sınırsız" yazar
         self.onz_mb.setVisible(a)
         self.onz_mb_et.setVisible(a)
         self.onz_sinirsiz.setVisible(not a)

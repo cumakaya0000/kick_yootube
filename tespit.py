@@ -1,16 +1,16 @@
 """Faz 2: kayıtlı chat'te sıçramaları bul, listele, olay klasörlerini oluştur.
 
 Kullanım:
-  .venv/bin/python tespit.py                 # bütün yayıncılar, bütün kayıtlar
-  .venv/bin/python tespit.py rraenee         # tek yayıncı
-  .venv/bin/python tespit.py --klasor-yok    # sadece listele, klasör/meta.json yazma
+  python tespit.py                 # bütün yayıncılar, bütün kayıtlar
+  python tespit.py rraenee         # tek yayıncı
+  python tespit.py --klasor-yok    # sadece listele, klasör/meta.json yazma
 Eşikler: config.yaml → tespit. Liste ayrıca output/<tarih>/liste.txt'ye yazılır.
 """
 import argparse
 from collections import defaultdict
 
 from olayani.kick_api import KOK, ayar_oku
-from olayani.olaylar import CIKTI, etiket_bul, etiketleri_oku, meta_yaz, numara_ver, silindi_mi
+from olayani.olaylar import CIKTI, etiket_bul, etiketleri_oku, meta_yaz, numara_ver
 from olayani.tespit import ayarlar, kick_saati, sure_yaz, tespit_et
 
 
@@ -41,8 +41,6 @@ def main():
     etiketler = etiketleri_oku()
     gunluk = defaultdict(list)
     for c in adaylar:
-        if silindi_mi(c, ayar["sogume_sn"]):
-            continue
         et = etiket_bul(c, ayar["sogume_sn"], etiketler)
         if a.klasor_yok:
             gun, no = kick_saati(c["an"]).strftime("%Y-%m-%d"), 0

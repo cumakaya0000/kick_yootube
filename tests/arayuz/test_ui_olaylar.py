@@ -12,6 +12,8 @@ def sayfa(pencere_yap, f2, modal_sahte, qtbot):
     modal_sahte.kur()
     p = pencere_yap(); p.gezin("olaylar")
     s = p.sayfa("olaylar")
+    qtbot.waitUntil(lambda: len(s.tum) == 5, timeout=10000)
+    s._sekme_sec("tumu")           # v3: varsayılan sekme "Videoluk" (puanı yüksekler); bu testler bütün olayları dener
     qtbot.waitUntil(lambda: len(s.gorunen) == 5, timeout=10000)
     return p, s, qtbot
 
@@ -96,7 +98,9 @@ def test_filtre_cubugu_1280de_tek_satir(sayfa):
 @pytest.mark.parametrize("boyut", [(1280, 800), (1920, 1080)], ids=lambda b: f"{b[0]}x{b[1]}")
 def test_sutun_basliklari_kesilmiyor(pencere_yap, f2, modal_sahte, qtbot, boyut):
     modal_sahte.kur()
-    p = pencere_yap(boyut); p.gezin("olaylar"); s = p.sayfa("olaylar"); qtbot.waitUntil(lambda: len(s.gorunen) == 5, timeout=10000); qtbot.wait(300)
+    p = pencere_yap(boyut); p.gezin("olaylar"); s = p.sayfa("olaylar")
+    qtbot.waitUntil(lambda: len(s.tum) == 5, timeout=10000); s._sekme_sec("tumu")           # v3: varsayılan sekme "Videoluk"
+    qtbot.waitUntil(lambda: len(s.gorunen) == 5, timeout=10000); qtbot.wait(300)
     k, liste = s.baslik_w._basliklar()
     fm = QFontMetrics(s.baslik_w.font()); f = fm
     from arayuz.ortak import tema as T

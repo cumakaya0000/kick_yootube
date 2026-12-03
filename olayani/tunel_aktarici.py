@@ -70,5 +70,5 @@ async def calistir(yerel_port, proxy_host, proxy_port, hedef):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    # kullanım: python -m olayani.tunel_aktarici 7844 10.29.255.240 1080 region1.v2.argotunnel.com:7844
+    # kullanım: python -m olayani.tunel_aktarici 7844 <proxy_adresi> <proxy_port> region1.v2.argotunnel.com:7844
     asyncio.run(calistir(int(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4]))

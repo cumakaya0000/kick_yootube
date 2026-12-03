@@ -22,9 +22,9 @@ def temiz():
 
 
 def test_gecit_okunur(tmp_path):
-    y = rota(tmp_path, "wlo1\t00000000\tF0FF1D0A\t0003\t0\t0\t20600\t00000000\t0\t0\t0\n",
-             "wlo1\t00FF1D0A\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n")
-    assert ag.gecit_oku(y) == "10.29.255.240"
+    y = rota(tmp_path, "wlo1\t00000000\t0100000A\t0003\t0\t0\t20600\t00000000\t0\t0\t0\n",
+             "wlo1\t0000000A\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n")
+    assert ag.gecit_oku(y) == "10.0.0.1"
 
 
 def test_en_dusuk_metrik(tmp_path):
@@ -98,7 +98,7 @@ def test_oturum_her_istekte_adresi_tazeler(monkeypatch):
 def test_tunel_komutlari_hep_str(monkeypatch, tmp_path):
     """Regresyon: host_port port'u int döndürüyordu, Popen argümanına int girince tünel açılmıyordu."""
     from olayani import tunel as t
-    monkeypatch.setattr(ag, "proxy_adresi", lambda ayar=None: "http://10.29.255.240:1080")
+    monkeypatch.setattr(ag, "proxy_adresi", lambda ayar=None: "http://10.0.0.1:1080")
     monkeypatch.setattr(t, "DURUM", tmp_path)
     monkeypatch.setattr(t, "PID_DOSYASI", tmp_path / "pid.json")
     monkeypatch.setattr(t.time, "sleep", lambda *_: None)

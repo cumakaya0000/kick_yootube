@@ -26,6 +26,8 @@ from arayuz.ortak.kartlar import Sayfa
 from arayuz.ortak.kesit import KesitCipi
 from arayuz.ortak.kesit_kartlari import KesitDurumKarti, KlipListesi, PencereDiyalogu
 from arayuz.ortak.oynatici import Oynatici
+from arayuz.ekranlar.olay_detay_v3 import DosyaSeridi, NedenOlayKarti, YouTubeHazirla
+from arayuz.ekranlar.oto_edit_bolumu import OtoEditBolumu
 
 YOKLA_MS = 2000
 _E_RE = re.compile(r"\be:(\w+)")
@@ -98,7 +100,7 @@ class _ChatTemsilci(QStyledItemDelegate):
         k = (msg.mesaj_id, w)
         d = self._c.get(k)
         if d is None:
-            if len(self._c) > 4000:
+            if len(self._c) > 12000:
                 self._c.clear()
             d = self._c[k] = ChatSatiri.duzenle(msg, w)
         return d
@@ -185,12 +187,29 @@ class _ChatListeGor(QListView):
             self.viewport().update()
         super().mouseMoveEvent(e)
 
+    _son_gen = -1
+    _kirli = False
+
     def resizeEvent(self, e):
+        """Satır yükseklikleri genişliğe bağlı: yalnız GENİŞLİK değişince, görünürken ve art arda boyutlarda tek sefer (60 ms)
+        yeniden yerleştirilir. Önbellek anahtarı genişliği içerdiği için temizlenmez (aynı genişliğe dönünce ölçüm tekrarlanmaz)."""
         super().resizeEvent(e)
-        td = self.itemDelegate()
-        if hasattr(td, "_c"):
-            td._c.clear()
-        self.doItemsLayout()
+        w = self.viewport().width()
+        if w == self._son_gen:
+            return
+        self._son_gen = w
+        if not self.isVisible():
+            self._kirli = True            # tam ekranda / sekme gizliyken ölçme yok; görününce yapılır
+            return
+        if not hasattr(self, "_yer_t"):
+            self._yer_t = QTimer(self); self._yer_t.setSingleShot(True); self._yer_t.setInterval(60); self._yer_t.timeout.connect(self.doItemsLayout)
+        self._yer_t.start()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._kirli:
+            self._kirli = False
+            QTimer.singleShot(0, self.doItemsLayout)
 
     def leaveEvent(self, e):
         self.hover_satir = -1
@@ -698,6 +717,8 @@ class OlayDetaySayfasi(Sayfa):
             self._hizli = False
             self.kd.hizli_ata(False)
         self.oynatici.kapat()           # dosya bırakılır (yeniden yazılırken kilit/çökme olmasın)
+        self.oto.birak()
+        self._vd_t.stop()
 
     # ------------------------------------------------------------ kurulum
     def _kur(self):
@@ -829,7 +850,24 @@ class OlayDetaySayfasi(Sayfa):
         self.dosya_b.govde.addWidget(self.birak)
         self.dosya_b.govde.addStretch(1)
         self.chat = ChatBolumu()
+        # v3: dosya şeridi (ham/edit ayrımı), Neden olay?, Oto edit, YouTube'a hazırla
+        self.serit = DosyaSeridi()
+        self.neden = NedenOlayKarti()
+        self.neden.atla.connect(self._neden_atla)
+        self.neden.puanla.connect(self._puanla)
+        self.oto = OtoEditBolumu()
+        self.oto.edit_degisti.connect(self._v3_yaz)
+        self.yt_hazir = YouTubeHazirla()
+        self.yt_hazir.istek.connect(self._youtube_hazirla)
+        self._vd_t = QTimer(self)
+        self._vd_t.setInterval(2000)
+        self._vd_t.timeout.connect(self._vd_yokla)
+        self.oyn_baslik = etiket("", "mikro", T.SARI)
         self.oynatici = Oynatici()
+        self.oynatici.sekme_degisti.connect(lambda a: self._oyn_baslik_yaz())
+        if self.oynatici.oynat is not None:
+            self.oynatici.oynat.positionChanged.connect(self._konum_esle)
+            self.oynatici.oynat.durationChanged.connect(self._sure_esle)
         self.oynatici.istek.connect(self._kesit_istek)
         self.oynatici.sekme_degisti.connect(lambda a: None)
         self.oynatici.an_istek.connect(self._an_isaretle)
@@ -849,6 +887,7 @@ class OlayDetaySayfasi(Sayfa):
         self.govde_l.setSpacing(16)
         self.govde_l.setAlignment(Qt.AlignmentFlag.AlignTop)
         self._satirlar = []
+        self.govde_l.addWidget(self.serit)           # kalıcı üst şerit: Ham: kesit.mp4 · Edit: oto_edit.mp4
         self.kok.addWidget(self.govde_w)
         # yükleniyor / hata / yok durumu
         self.durum_w = QWidget()
@@ -861,7 +900,7 @@ class OlayDetaySayfasi(Sayfa):
         self._yerlestir()
 
     def _icerikler(self):
-        return (self.oynatici, self.grafik_b, self.encok_b, self.yorum_b, self.kesit_karti, self.dosya_b, self.klip_b, self.chat)
+        return (self.oyn_baslik, self.oynatici, self.neden, self.oto, self.yt_hazir, self.grafik_b, self.encok_b, self.yorum_b, self.kesit_karti, self.dosya_b, self.klip_b, self.chat)
 
     @staticmethod
     def _kolon(widgetlar):
@@ -916,17 +955,17 @@ class OlayDetaySayfasi(Sayfa):
             self.govde_l.addWidget(r)
             self._satirlar.append(r)
         if s == "L":
-            satir([(self._kolon([self.oynatici]), 700), (self._kolon([self.kesit_karti, self.dosya_b]), 440), (self._kolon([self.klip_b]), 452)])
+            satir([(self._kolon([self.oyn_baslik, self.oynatici, self.oto]), 700), (self._kolon([self.neden, self.yt_hazir, self.kesit_karti, self.dosya_b]), 440), (self._kolon([self.klip_b]), 452)])
             satir([(self._kolon([self.grafik_b, self.encok_b]), 520), (self.chat, 600), (self._kolon([self.yorum_b]), 472)])
             self.chat.setMinimumHeight(620)
             self.grafik.setFixedHeight(200)
         elif s == "D":
-            satir([(self._kolon([self.oynatici, self.kesit_karti, self.grafik_b, self.encok_b, self.chat, self.yorum_b, self.dosya_b, self.klip_b]), 1)])
+            satir([(self._kolon([self.oyn_baslik, self.oynatici, self.neden, self.oto, self.yt_hazir, self.kesit_karti, self.grafik_b, self.encok_b, self.chat, self.yorum_b, self.dosya_b, self.klip_b]), 1)])
             self.chat.setMinimumHeight(520)
             self.grafik.setFixedHeight(150)
         else:
             # 1280'de chat ilk ekranda: oynatıcı + kesit kartı solda, chat sağda; geri kalan bölümler altta
-            satir([(self._kolon([self.oynatici, self.kesit_karti]), 58), (self.chat, 42)])
+            satir([(self._kolon([self.oyn_baslik, self.oynatici, self.neden, self.oto, self.yt_hazir, self.kesit_karti]), 58), (self.chat, 42)])
             satir([(self._kolon([self.grafik_b, self.encok_b, self.yorum_b]), 58), (self._kolon([self.dosya_b, self.klip_b]), 42)])
             self.chat.setMinimumHeight(560)
             self.grafik.setFixedHeight(150)
@@ -1025,6 +1064,8 @@ class OlayDetaySayfasi(Sayfa):
         self.oynatici.ilk_sekme(self._ilk_sekme)
         self._kesit_yaz()
         self._klipleri_oku()
+        self._v3_yaz()
+        self._neden_yukle()
 
     def _chat_yaz(self):
         p, o = self.paket, self.olay
@@ -1146,6 +1187,7 @@ class OlayDetaySayfasi(Sayfa):
                 return
             ds, ip, yorum, olaylar = r
             self._dosya_yaz(ds, ip)
+            self._v3_yaz()
             self.oynatici.dosya_kontrol()
             self._klip_say += 1
             if self._klip_say % 3 == 0:
@@ -1158,6 +1200,105 @@ class OlayDetaySayfasi(Sayfa):
                 self.paket.yorumlar = yorum
                 self._yorum_yaz()
         D.arka(is_, ok=ok, hata=lambda e: setattr(self, "_yokla_calisiyor", False))
+
+    # ------------------------------------------------------------ v3: dosya şeridi, Neden olay?, Oto edit, YouTube
+    def _klasor_yolu(self):
+        return Path(self.olay.klasor_yolu) if self.olay is not None else None
+
+    def _v3_yaz(self):
+        k = self._klasor_yolu()
+        if k is None:
+            return
+        ham, edit = (k / "kesit.mp4").is_file(), (k / "oto_edit.mp4").is_file()
+        self.serit.ata(ham, edit)
+        self._oyn_baslik_yaz()
+        self.oto.ata(k, ham)
+        self.yt_hazir.ata(ham or edit)
+
+    def _oyn_baslik_yaz(self):
+        ad = {"kesit": ("HAM KESİT", "kesit.mp4"), "genis": ("HAM GENİŞ KESİT", "kesit_genis.mp4"), "tepki": ("TEPKİ ANI", "tepki.mp4"),
+              "taslak": ("TASLAK", "taslak.mp4")}.get(self.oynatici.sekme)
+        self.oyn_baslik.setText(f"{ad[0]} · {ad[1]}" if ad else "")
+        self.oyn_baslik.setVisible(bool(ad))
+
+    def _neden_yukle(self):
+        o = self.olay
+        if o is None:
+            return
+
+        def ok(n):
+            if o is not self.olay:
+                return
+            self._neden_veri = n
+            if D.sv.video_degeri_durumu().get("durum") == "calisiyor" and not n:
+                self.neden.hesaplaniyor()
+                self._vd_t.start()
+                return
+            self.neden.ata(n, self._kesit_suresi())
+        D.arka(lambda: D.sv.olay_nedeni(o.tarih, o.no), ok=ok, hata=lambda e: self.neden.bos_goster())
+
+    def _kesit_suresi(self):
+        try:
+            if self.oynatici.oynat is not None and self.oynatici.sekme == "kesit" and self.oynatici.oynat.duration() > 0:
+                return self.oynatici.oynat.duration() / 1000
+        except RuntimeError:
+            pass
+        return 0.0
+
+    def _konum_esle(self, ms):
+        if self.oynatici.sekme == "kesit":
+            self.neden.konum_ata(ms / 1000)
+
+    def _sure_esle(self, ms):
+        if self.oynatici.sekme == "kesit" and ms > 0:
+            self.neden.sure_ata(ms / 1000)
+
+    def _neden_atla(self, sn):
+        """Oynatıcıyı kesitteki o saniyeye götürür ve oynatır."""
+        if self.oynatici.sekme != "kesit":
+            self.oynatici.sekme_sec("kesit")
+
+        def git():
+            self.oynatici.sar(sn * 1000)
+            if self.oynatici.oynat is not None:
+                self.oynatici.oynat.play()
+        QTimer.singleShot(250, git)
+
+    def _puanla(self, yeniden=False):
+        o = self.olay
+        if o is None:
+            return
+        self.neden.hesaplaniyor()
+
+        def hata(e):
+            self._toast("hata", "Puanlama başlatılamadı", D.hata_metni(e))
+            self.neden.bos_goster()
+        D.arka(lambda: D.sv.video_degeri_hesapla(o.tarih, yeniden), ok=lambda _: self._vd_t.start(), hata=hata)
+
+    def _vd_yokla(self):
+        if self.olay is None:
+            self._vd_t.stop()
+            return
+
+        def ok(d):
+            if (d or {}).get("durum") == "calisiyor":
+                return
+            self._vd_t.stop()
+            self._neden_yukle()
+        D.arka(D.sv.video_degeri_durumu, ok=ok, hata=lambda e: None)
+
+    def _youtube_hazirla(self):
+        o, k = self.olay, self._klasor_yolu()
+        if o is None or k is None or self.pencere is None:
+            return
+        ham, edit = (k / "kesit.mp4").is_file(), (k / "oto_edit.mp4").is_file()
+        dosya = "kesit"
+        if ham and edit:
+            dosya = "oto_edit" if Onay.sor(self, "Hangi dosya hazırlansın?", "Oto edit sürümü dikey ve altyazılıdır. Ham kesit hiç değişmemiş orijinal videodur.",
+                                           "Ham kesiti", "Oto edit sürümünü") else "kesit"
+        elif edit:
+            dosya = "oto_edit"
+        self.pencere.gezin("youtube", olay=(o.tarih, o.no), dosya=dosya)
 
     # ------------------------------------------------------------ eylemler
     def _toast(self, tur, baslik, metin="", eylemler=None):

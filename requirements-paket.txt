@@ -1,0 +1,2 @@
+# Windows kurulum paketini derlemek için (CI'da kurulur; kullanıcının .venv'ine GEREKMEZ)
+pyinstaller>=6.15

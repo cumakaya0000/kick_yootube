@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from . import tema as T
@@ -208,18 +208,21 @@ class YayinciKarti(Ertele, Kart):
         self.deger.setAlignment(Qt.AlignRight); self.birim.setAlignment(Qt.AlignRight)
         sag.addWidget(self.deger); sag.addWidget(self.birim); sag.addStretch(1)
         self.sagw = QWidget(); self.sagw.setLayout(sag); self.sagw.setMinimumWidth(96); g.addWidget(self.sagw)
-        self.grafw = QWidget(); self.grafw.setLayout(g); v.addWidget(self.grafw)
+        self.grafw = QWidget(); self.grafw.setLayout(g)
+        self.orta = QStackedWidget(); self.orta.setStyleSheet("QStackedWidget{background:transparent;}"); self.orta.addWidget(self.grafw); v.addWidget(self.orta)   # grafik / boş: aynı yer, aynı yükseklik
         self.bos = QWidget(); bl = QVBoxLayout(self.bos); bl.setAlignment(Qt.AlignCenter); bl.setContentsMargins(0, 8, 0, 8)
         ik = ikon_etiketi("radio", 32, T.YAZI3); bl.addWidget(ik, 0, Qt.AlignCenter)
         self.bos_a = etiket("", "govde_k", T.YAZI, ); self.bos_a.setAlignment(Qt.AlignCenter); bl.addWidget(self.bos_a)
         self.bos_b = etiket("Yayına girince burada görünür.", "kucuk", T.YAZI2); self.bos_b.setAlignment(Qt.AlignCenter); bl.addWidget(self.bos_b)
-        v.addWidget(self.bos)
+        self.orta.addWidget(self.bos)
         s1 = QHBoxLayout(); s1.setSpacing(8); self.s1a = Elide(""); self.s1a.setStyleSheet(f"color:{T.YAZI2}; font-size:12px;")
         s1.addWidget(self.s1a, 1); self.an_cip = Cip("", "sari"); s1.addWidget(self.an_cip); v.addLayout(s1)
         self.s2 = QPushButton(); self.s2.setCursor(Qt.PointingHandCursor); self.s2.setFlat(True); self.s2.setFocusPolicy(Qt.TabFocus)
         self.s2.setStyleSheet(f"QPushButton{{border:none; background:transparent; text-align:left; padding:0; min-height:20px; color:{T.YAZI2}; font-size:12px; font-weight:400;}}"
                               f"QPushButton:hover{{color:{T.YAZI}; text-decoration:underline;}}")
-        self.s2.clicked.connect(self._an_tik); v.addWidget(self.s2)
+        self.s2.setFixedHeight(22); self.s2.clicked.connect(self._an_tik); v.addWidget(self.s2)
+        for w in (self.an_cip, self.s2):                # gizlenince yeri kalır: kart yüksekliği durumla değişmez
+            sp = w.sizePolicy(); sp.setRetainSizeWhenHidden(True); w.setSizePolicy(sp)
         self.tiklandi.connect(lambda: self.ac.emit(self.ad)); self._son_an = None
         self.kopru = _kopru(depo); self.kopru.kare_hazir.connect(self._kare_geldi)
         self.guncelle()
@@ -264,26 +267,14 @@ class YayinciKarti(Ertele, Kart):
             av = avatar_oku(getattr(yi, "avatar_yol", "") if yi else "")
             if av is not None: pm = None
         self.kucuk.ayarla(pm, canli, izl, sure, anahtar, yas, kapali_ikon, ipucu, av)
-        if ag_yok:
-            self.kucuk.rozet.ayarla("Bağlantı yok", "baglanti_yok")
-            self.kucuk.rozet.setToolTip("Kick bağlantısı yok; yayın durumu doğrulanamıyor.")
-        elif canli:
-            # Rozet yayıncının durumunu anlatır. Chat dinleyicisi ayrı satırda gösterilir;
-            # dinleyici kapalıyken canlı yayına yanlışlıkla "Dinlenmiyor" demeyelim.
-            self.kucuk.rozet.ayarla("Canlı", "canli")
-            if not dinliyor:
-                tip = "Yayın canlı. Chat dinleyicisi kapalı; mesajlar şu anda kaydedilmiyor."
-            elif sessiz_dk >= 5:
-                tip = f"Yayın canlı; {sessiz_dk} dakikadır chat mesajı alınmadı."
-            else:
-                tip = "Yayın canlı ve chat dinleniyor."
-            self.kucuk.rozet.setToolTip(tip)
-        else:
-            self.kucuk.rozet.ayarla("Çevrimdışı", "cevrimdisi")
-            self.kucuk.rozet.setToolTip("Yayın şu anda çevrimdışı.")
+        if ag_yok: self.kucuk.rozet.ayarla("Bağlantı yok", "baglanti_yok")
+        elif canli and sessiz_dk >= 5: self.kucuk.rozet.ayarla("Sessiz", "sessiz")
+        elif canli and not dinliyor: self.kucuk.rozet.ayarla("Dinlenmiyor", "kapali")
+        elif canli: self.kucuk.rozet.ayarla("Canlı", "canli")
+        else: self.kucuk.rozet.ayarla("Çevrimdışı", "cevrimdisi")
         # ---- hiç kayıt yok
         hic = (yi is not None and yi.bugun_mesaj == 0 and not yi.son_mesaj_zamani and not canli and not d.olaylar_of(ad))
-        self.bos.setVisible(hic); self.grafw.setVisible(not hic)
+        self.orta.setCurrentWidget(self.bos if hic else self.grafw)
         self.eff.setOpacity(.7 if (not dinliyor and d.ilk_durum) else 1.0)
         if hic:
             self.baslik.metin_ata(f"{gad} çevrimdışı"); self.alt.metin_ata(""); self.bos_a.setText(f"{gad} henüz dinlenmedi")

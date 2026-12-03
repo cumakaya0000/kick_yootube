@@ -1,7 +1,7 @@
 """Ayarlar → Kesit bölümü (tasarım §16.6). `AyarlarSayfasi` bu mixin'i kalıtır (ayarlar.py).
 
 Alanlar (self.alanlar anahtarları): kesit.acik · kesit.yayincilar ({ad: bool}) · kesit.on_pay_sn · kesit.son_pay_sn · kesit.sure ((en az, en çok)) · kesit.genis ((önce, sonra)) · kesit.isaret_esigi ·
- kesit.kalite ("en_yuksek|1080|720|480") · kesit.saatlik_sinir · kesit.hiz_siniri_kbps (0 = sınırsız) · kesit.izleyici_klipleri.
+kesit.kalite ("en_yuksek|1080|720") · kesit.saatlik_sinir · kesit.hiz_siniri_kbps (0 = sınırsız) · kesit.izleyici_klipleri.
 Kaydet: arayuz.kesit_depo.kesit_ayarlari_kaydet (servis → config.yaml `kesit:`). Doğrulama: kesit_depo.kesit_ayar_dogrula.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from arayuz.ortak.bilesenler2 import (Anahtar, AyarBolumu, Dugme, HataPaneli, Ki
 from arayuz.ortak.ikon import piksel
 from arayuz.ortak.kesit import boyut_metni
 
-KALITE = [("en_yuksek", "En yüksek"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")]
+KALITE = [("en_yuksek", "En yüksek"), ("1080", "1080p"), ("720", "720p")]
 ESKI_SILME_GUN = 30
 
 
@@ -256,10 +256,14 @@ class KesitAyarMixin:
         sh.setSpacing(8)
         sh.addWidget(self.k_saat)
         sh.addWidget(_kucuk("indirme / saat"))
+        self.k_saat_sinirsiz = etiket("Sınırsız", "govde_k", T.YAZI)
+        self.k_saat_sinirsiz.setToolTip("İndirme ve veri sınırları kapalı. Açmak için Ayarlar → Sınırlar.")
+        self.k_saat_sinirsiz.hide()
+        sh.addWidget(self.k_saat_sinirsiz)
         self.k_saat_sifirla = ikon_dugme("rotate-ccw", "Varsayılana dön", "hayalet", 36)
         self.k_saat_sifirla.clicked.connect(lambda: self.k_saat.setValue(20))
         sh.addWidget(self.k_saat_sifirla)
-        satir = k.satir("Saatlik sınır", "Kick'i yormamak için saatte en çok bu kadar indirme yapılır.", sw)
+        satir = k.satir("Saatlik sınır", "Kick'i yormamak için saatte en çok bu kadar indirme yapılır. Yalnız Ayarlar → Sınırlar açıkken uygulanır.", sw)
         self._alan("kesit.saatlik_sinir", self.k_saat.value, self.k_saat.setValue, satir)
         self.k_saat_not = etiket("Yüksek sınır, Kick'in seni engelleme riskini artırır.", "kucuk", T.UYARI, kelime=True)
         self.k_saat_not.hide()

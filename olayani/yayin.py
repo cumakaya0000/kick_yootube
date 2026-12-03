@@ -6,6 +6,7 @@ kontrolünde canlı yayınların start_time'ını data/durum/yayinlar.jsonl'e ya
 import json
 from datetime import datetime
 
+from . import saglam
 from .kick_api import KOK
 
 DOSYA = KOK / "data" / "durum" / "yayinlar.jsonl"
@@ -14,7 +15,7 @@ DOSYA = KOK / "data" / "durum" / "yayinlar.jsonl"
 def _oku():
     if not DOSYA.exists():
         return []
-    return [json.loads(s) for s in DOSYA.read_text(encoding="utf-8").splitlines() if s.strip()]
+    return saglam.jsonl_oku(DOSYA)
 
 
 def kaydet(kanallar):
@@ -39,5 +40,5 @@ def baslangic_bul(yayinci, an):
     """'an' (aware datetime) anında süren yayının başlangıcı; bilinmiyorsa None."""
     adaylar = [datetime.fromisoformat(k["baslangic"].replace("Z", "+00:00"))
                for k in _oku() if k["yayinci"] == yayinci]
-    adaylar = [b for b in adaylar if b <= an]
+    adaylar = [b for b in adaylar if b <= an and (an - b).total_seconds() < 48 * 3600]   # daha eskisi başka yayındır (yayın açılmadan önceki chat)
     return max(adaylar) if adaylar else None

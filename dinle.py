@@ -1,8 +1,8 @@
 """Faz 1: Kick chat dinleyici (resmi API + webhook). Tünel ayrı "tünel tutucu" süreçte (olayani/tunel_servisi.py).
 
 Kullanım:
-  .venv/bin/python dinle.py                         # config.yaml'daki herkes, Ctrl+C'ye kadar
-  .venv/bin/python dinle.py rraenee --sure 180      # tek yayıncı, 180 sn sonra kapat (test)
+  python dinle.py                         # config.yaml'daki herkes, Ctrl+C'ye kadar
+  python dinle.py rraenee --sure 180      # tek yayıncı, 180 sn sonra kapat (test)
 
 Kendini toparlama:
   - Tüneli dinleyici AÇMAZ: tünel tutucu çalışmıyorsa başlatır, adresini kullanır; kapanırken tutucuyu KAPATMAZ
@@ -25,11 +25,13 @@ from olayani import olaylar
 from olayani import tespit as tespit_mod
 from olayani.bildirim import bildir
 from olayani.kick_api import KOK, KickAPI, ayar_oku
+from olayani import abonelik as abonelik_mod
 from olayani import adres as adres_mod
 from olayani import ag as ag_mod
 from olayani import izin
 from olayani import istatistik as ist_mod
 from olayani import tunel_servisi as tunel_mod
+from olayani import uyku_engeli as uyku_mod
 from olayani import uretim_kancasi as uretim_k
 from olayani import yayin_bilgisi as yb_mod
 from olayani import avatar as avatar_mod
@@ -54,8 +56,10 @@ class Durdur(Exception):
 class Dinleyici:
     def __init__(self, sluglar, sure):
         self.sluglar = sluglar
+        self.sabit_liste = False         # komut satırından verilen liste config'ten yenilenmez
+        self._cfg_imza = None
         self.sure = sure
-        self.ayar = {"abonelik_kontrol_sn": 300, "saglik_kontrol_sn": 60, "saglik_hata_esigi": 3,
+        self.ayar = {"abonelik_kontrol_sn": 600, "saglik_kontrol_sn": 60, "saglik_hata_esigi": 3,
                      "ozet_sn": 60, "sessizlik_uyari_dk": 5, "durum_sn": 5, "tespit_sn": 45,
                      "tespit_veri_saat": 3, "bildirim_max_yas_sn": 300, "canli_tespit": True,
                      "sessiz_bant_sn": 120, "yayin_bilgisi_sn": 60, "klip_izle": True,
@@ -64,6 +68,7 @@ class Dinleyici:
         self.proxy_acik = ag_mod.mod()[0] != "dogrudan"
         self.durdur = False
         self.api = KickAPI()
+        self.bekci = abonelik_mod.Bekci(self.api, OLAY, aralik_sn=self.ayar["abonelik_kontrol_sn"])
         self.kanallar = {}
         self.canli = {}
         self.yazici = JSONLYazici()
@@ -72,10 +77,6 @@ class Dinleyici:
         self.klip_iz = self.klip_dur = None
         self.tunel_d = {}                # tünel tutucunun son durumu (data/durum/tunel_durum.json)
         self.kanal_kilit = threading.Lock()
-        self._abonelik_kilit = threading.Lock()
-        self._ayar_yenile_kilit = threading.Lock()
-        self._ayar_yenile_sonraki = 0.0
-        self._config_yazim = self._config_mtime()
         self.uyarilan = set()
         self.baslangic = time.time()
         # --- arayüz için durum bilgisi ---
@@ -95,20 +96,26 @@ class Dinleyici:
         self.bildirilen = {}             # (gün, no) -> son bildirilen puan
         self.tespit_kilit = threading.Lock()
         self.durum_thread = None
-        self.durum_detay_thread = None
         self.durum_tunel = "aciliyor"   # aciliyor | calisiyor | yeniden_aciliyor | hata | kapali
         self.durum_dur = threading.Event()
+        self.uyku_e = uyku_mod.UykuEngeli()
+        self.uyku_mod_zamani = 0.0
 
     # --- yardımcılar ---
+    def uyku_engeli_guncelle(self):
+        """Boşta uyku engeli (config dinleyici.uyku_engeli: hep|canli|kapali); hata dinlemeyi asla durdurmaz."""
+        try:
+            simdi = time.time()
+            if simdi - self.uyku_mod_zamani >= 60:
+                self.uyku_mod_zamani = simdi
+                self.ayar["uyku_engeli"] = uyku_mod.mod_temizle((ayar_oku().get("dinleyici") or {}).get("uyku_engeli"))
+            self.uyku_e.guncelle(self.ayar.get("uyku_engeli"), any(self.canli.values()))
+        except Exception as e:
+            log.warning("uyku engeli güncellenemedi: %s", e)
+
     def uyku(self, sn):
         bitis = time.time() + sn
         while time.time() < bitis:
-            if os.name == "nt":
-                komut = dr.komut_al()
-                if komut == "durdur":
-                    self.durdur = True
-                elif komut == "adres_yenile":
-                    self.adres_yenile = True
             if self.durdur:
                 raise Durdur()
             time.sleep(min(1, bitis - time.time()))
@@ -149,51 +156,6 @@ class Dinleyici:
         except Exception as e:
             log.warning("avatar yenilenemedi: %s", e)
         self.canli = {s: bool((k.get("stream") or {}).get("is_live")) for s, k in bulunan.items()}
-
-    def _config_mtime(self):
-        try: return (KOK / "config.yaml").stat().st_mtime_ns
-        except OSError: return None
-
-    def _ayar_degisti_mi(self):
-        """Ayarlar ekranından eklenen/çıkarılan yayıncıları dinleyici açıkken devreye al."""
-        mtime = self._config_mtime()
-        if mtime is None or mtime == self._config_yazim or time.time() < self._ayar_yenile_sonraki: return
-        self._config_yazim = mtime
-        yeni = [str(s).lower() for s in (ayar_oku().get("yayincilar") or [])]
-        if yeni == self.sluglar: return
-        log.info("yayıncı listesi değişti; yeni kanallar yükleniyor: %s", ", ".join(yeni))
-        self.sluglar = yeni
-        if self._ayar_yenile_kilit.acquire(blocking=False):
-            threading.Thread(target=self._ayar_yenile_thread, daemon=True, name="yayinci-yenile").start()
-
-    def _ayar_yenile_thread(self):
-        try:
-            # Ayar dosyası işlem sürerken bir kez daha değişmiş olabilir; son listeyi de uygula.
-            while True:
-                onceki_mtime = self._config_mtime()
-                self.sluglar = [str(s).lower() for s in (ayar_oku().get("yayincilar") or [])]
-                if not self._abonelik_kilit.acquire(blocking=False):
-                    time.sleep(0.5)
-                    continue
-                try:
-                    with self.kanal_kilit:
-                        self.kanallari_yukle()
-                    tamam = self.abonelik_kontrol(kanallar_hazir=True, _kilit_alindi=True)
-                finally:
-                    self._abonelik_kilit.release()
-                if not tamam:
-                    raise RuntimeError("Kick chat aboneliği açılamadı; webhook ayarını kontrol et.")
-                guncel_mtime = self._config_mtime()
-                if guncel_mtime == onceki_mtime:
-                    self._config_yazim = guncel_mtime
-                    self._ayar_yenile_sonraki = 0.0
-                    break
-        except Exception:
-            self._config_yazim = None
-            self._ayar_yenile_sonraki = time.time() + 30
-            log.exception("yeni yayıncılar dinleyiciye eklenemedi; sonraki ayar değişikliğinde tekrar denenecek")
-        finally:
-            self._ayar_yenile_kilit.release()
 
     def tunel_ac(self):
         """Tünel tutucunun açık adresini alır (tutucu yoksa başlatır). Tüneli kendisi AÇMAZ."""
@@ -242,6 +204,19 @@ class Dinleyici:
         o = dr.json_oku(adres_mod.DOSYA)
         return isinstance(o, dict) and o.get("adres") == (url or self.webhook_url)
 
+    def kesit_izle(self):
+        """Kesit motoru beklenmedik kapandıysa (ör. bellek yetersizliği) yeniden başlatır; en çok dakikada bir."""
+        if time.time() - getattr(self, "kesit_son_bakis", 0) < 60:
+            return
+        self.kesit_son_bakis = time.time()
+        try:
+            from olayani.kesit import api as kesit_api
+            if kesit_api.motor_pid() is None:
+                log.warning("kesit motoru çalışmıyor, başlatılıyor")
+                kesit_api.motor_baslat()
+        except Exception as e:
+            log.warning("kesit motoru başlatılamadı: %s", e)
+
     def tunel_izle(self):
         """Tutucu hâlâ yaşıyor mu, adres değişti mi? Bozuksa tutucuyu (yeniden) başlatır; tüneli kendisi onarmaz."""
         if tunel_mod.tutucu_pid() is None:
@@ -251,7 +226,9 @@ class Dinleyici:
             return
         d = tunel_mod.durum_oku() or {}
         self.tunel_d = d
-        self.durum_tunel = d.get("durum") or self.durum_tunel
+        onceki, self.durum_tunel = self.durum_tunel, d.get("durum") or self.durum_tunel
+        if onceki not in ("calisiyor", "aciliyor") and self.durum_tunel == "calisiyor":
+            self.abonelik_hemen = True       # bağlantı geri geldi: Kick kopukken abonelikleri silmiş olabilir → hemen denetle
         if isinstance(d.get("son_saglik"), dict):
             self.son_saglik = d["son_saglik"]
         self.ag = ("yok" if "nternet" in (d.get("hata_mesaji") or "") else
@@ -263,6 +240,33 @@ class Dinleyici:
         return int(((self.tunel_d or {}).get("kayip_gunluk") or {}).get(
             datetime.now(tespit_mod.TR).strftime("%Y-%m-%d"), 0))
 
+    def yayincilari_yenile(self):
+        """config.yaml'daki yayıncı listesi değiştiyse yeniden başlamadan uygular: yeni olan için kanal bilgisi + abonelik,
+        çıkan için abonelik silinir (kayıtlar silinmez). Dosya değişmediyse yalnız stat()."""
+        if self.sabit_liste:
+            return
+        try:
+            st = (KOK / "config.yaml").stat()
+        except OSError:
+            return
+        imza = (st.st_mtime_ns, st.st_size)
+        if imza == self._cfg_imza:
+            return
+        ilk, self._cfg_imza = self._cfg_imza is None, imza
+        yeni = [str(s).lower() for s in (ayar_oku().get("yayincilar") or [])]
+        yeni = [s for s in yeni if izin.slug_gecerli(s)]
+        if ilk or not yeni or yeni == self.sluglar:
+            return
+        log.info("yayıncı listesi değişti: %s -> %s", ", ".join(self.sluglar), ", ".join(yeni))
+        cikan = {str(self.kanallar[s]["broadcaster_user_id"]) for s in self.sluglar if s not in yeni and s in self.kanallar}
+        with self.kanal_kilit:
+            self.sluglar = yeni
+            self.abonelik_kontrol()            # kanalları yeniden yükler, yeni yayıncıya abonelik kurar
+            if cikan:
+                ids = [a["id"] for a in self.api.abonelikler() if a.get("event") == OLAY and str(a.get("broadcaster_user_id")) in cikan]
+                self.api.abonelik_sil(ids)
+                log.info("çıkarılan yayıncıların abonelikleri silindi (%d)", len(ids))
+
     def kanal_thread(self):
         try:
             self.kanallari_yukle()
@@ -272,41 +276,25 @@ class Dinleyici:
             self.kanal_kilit.release()
 
     # --- düzenli kontroller ---
-    def abonelik_kontrol(self, kanallar_hazir=False, _kilit_alindi=False):
-        """Her yayıncı için tam 1 chat aboneliği olsun. Canlı durumunu ve sessizliği de kontrol et."""
-        if not _kilit_alindi and not self._abonelik_kilit.acquire(blocking=False): return False
+    def abonelik_kontrol(self, hata_firlat=False):
+        """Her yayıncı için tam 1 chat aboneliği olsun (abonelik.Bekci: GET → eksikse POST, çift varsa sil; hata → üstel bekleme).
+        Canlı durumunu ve sessizliği de kontrol et."""
+        self.kanallari_yukle()
+        id_slug = {str(k["broadcaster_user_id"]): s for s, k in self.kanallar.items()}
         try:
-            if not kanallar_hazir:
-                with self.kanal_kilit: self.kanallari_yukle()
-            id_slug = {str(k["broadcaster_user_id"]): s for s, k in self.kanallar.items()}
-            mevcut = {}
-            for a in self.api.abonelikler():
-                ev = a.get("event") or a.get("events")
-                ev_eslesir = (ev == OLAY) if isinstance(ev, str) else (OLAY in ev if isinstance(ev, list) else False)
-                if ev_eslesir and str(a.get("broadcaster_user_id")) in id_slug:
-                    mevcut.setdefault(id_slug[str(a["broadcaster_user_id"])], []).append(a["id"])
-            fazla = [i for idler in mevcut.values() for i in idler[1:]]
-            if fazla:
-                self.api.abonelik_sil(fazla)
-                log.info("çift abonelik silindi: %d", len(fazla))
-            for slug in self.sluglar:
-                if slug in mevcut: continue
-                try:
-                    self.api.abone_ol(self.kanallar[slug]["broadcaster_user_id"])
-                    log.info("abonelik eklendi: %s", slug)
-                except RuntimeError as e:
-                    if "webhook not enabled" in str(e).lower():
-                        adres = (KOK / "logs" / "webhook_adresi.txt").read_text().strip()
-                        self.kick_webhook_acik = False
-                        self.uyar_bir_kez("webhook_kapali", "Kick'te webhook kapalı",
-                                          f"kick.com/settings/developer → Webhooks'u aç, adres:\n{adres}")
-                        return False
-                    log.error("abonelik eklenemedi (%s): %s", slug, e)
-            self.uyarilan.discard("webhook_kapali")
-            self.kick_webhook_acik = True
-            return True
-        finally:
-            if not _kilit_alindi: self._abonelik_kilit.release()
+            sonuc = self.bekci.kontrol(id_slug)
+        except abonelik_mod.WebhookKapali:
+            adres = (KOK / "logs" / "webhook_adresi.txt").read_text().strip()
+            self.kick_webhook_acik = False
+            self.uyar_bir_kez("webhook_kapali", "Kick'te webhook kapalı",
+                              f"kick.com/settings/developer → Webhooks'u aç, adres:\n{adres}")
+            return
+        if not sonuc.get("ok"):
+            if hata_firlat:
+                raise RuntimeError(sonuc.get("hata") or "abonelik kontrolü yapılamadı")
+            return
+        self.uyarilan.discard("webhook_kapali")
+        self.kick_webhook_acik = True
         # Yayıncı canlı ama uzun süredir mesaj yok → adres yanlış / teslimat sorunu olabilir
         simdi = time.time()
         esik = self.ayar["sessizlik_uyari_dk"] * 60
@@ -329,6 +317,7 @@ class Dinleyici:
     # --- ana akış ---
     def tek_calisma(self):
         self.kanallari_yukle()
+        self.uyku_engeli_guncelle()
         log.info("yayıncılar: %s", ", ".join(f"{s}{' (CANLI)' if c else ''}" for s, c in self.canli.items()))
         if self.alici is None:
             self.alici = Alici(self.api.public_key(), self.yazici, PORT)
@@ -342,22 +331,32 @@ class Dinleyici:
         self.durum, self.adim, self.hata_mesaji, self.yeniden_deneme_sn = "aciliyor", "tunel", None, None
         self.tunel_ac()
         self.adim = "abonelik"
-        self.abonelik_kontrol(kanallar_hazir=True)
+        self.abonelik_kontrol(hata_firlat=True)
         self.durum, self.adim = "calisiyor", "dinleme"
         log.info("dinleme başladı")
         son = {"abonelik": time.time(), "saglik": time.time(), "ozet": time.time(), "tespit": 0, "kanal": time.time()}
         while True:
             self.uyku(1)
             simdi = time.time()
-            self._ayar_degisti_mi()
+            self.uyku_engeli_guncelle()
             if self.sure and simdi - self.baslangic >= self.sure:
                 raise Durdur()
+            if dr.DURUM_KLASORU.joinpath("dinleyici_yenile.bayrak").exists():     # Windows: SIGUSR1 yerine bayrak dosyası
+                try:
+                    dr.DURUM_KLASORU.joinpath("dinleyici_yenile.bayrak").unlink()
+                except OSError:
+                    pass
+                self.adres_yenile = True
             if self.adres_yenile:  # arayüz "webhook'u yeniden aç" dedi (SIGUSR1) → tutucuya ilet
                 self.adres_yenile = False
                 log.info("tünel istek üzerine yeniden açtırılıyor")
                 tunel_mod.tutucu_yeniden_ac()
                 self.uyku(4)
                 self.tunel_ac()
+            try:
+                self.yayincilari_yenile()
+            except Exception as e:
+                log.warning("yayıncı listesi yenilenemedi: %s", e)
             if self.ayar["canli_tespit"] and simdi - son["tespit"] >= self.ayar["tespit_sn"]:
                 son["tespit"] = simdi
                 if self.tespit_kilit.acquire(blocking=False):
@@ -369,7 +368,9 @@ class Dinleyici:
             if simdi - son["saglik"] >= min(self.ayar["saglik_kontrol_sn"], 30):
                 son["saglik"] = simdi
                 self.tunel_izle()
-            if simdi - son["abonelik"] >= self.ayar["abonelik_kontrol_sn"]:
+                self.kesit_izle()
+            if getattr(self, "abonelik_hemen", False) or simdi - son["abonelik"] >= self.bekci.bekleme_sn():
+                self.abonelik_hemen = False
                 son["abonelik"] = simdi
                 try:
                     self.abonelik_kontrol()
@@ -470,48 +471,18 @@ class Dinleyici:
                       "kayip": self.kayip_bugun(), "klip": ist["klip"], "mesaj_bugun": mesaj_bugun,
                       "olay": len(self.bildirilen)},
             "adres": ad,
+            "uyku_engeli": self.uyku_e.durum(),
             "uyarilar": self.uyarilar.hepsi(),
             "yayincilar": yayincilar,
         }
 
     def durum_dongusu(self):
-        """Hafif kalp atışı: pahalı istatistik/ağ okumaları ana durumun bayat görünmesine yol açmasın."""
         while not self.durum_dur.is_set():
             try:
-                eski = dr.json_oku(dr.DURUM_DOSYASI) or {}
-                ayni_surec = eski.get("pid") == os.getpid()
-                td = self.tunel_d or {}
-                acik = bool(td.get("acik") and self.durum_tunel == "calisiyor")
-                if ayni_surec and isinstance(eski.get("yayincilar"), list):
-                    for y in eski["yayincilar"]:
-                        if y.get("ad") in self.canli:
-                            y["canli"] = bool(self.canli[y["ad"]])
-                else:
-                    eski["yayincilar"] = [{"ad": s, "canli": bool(self.canli.get(s))} for s in self.sluglar]
-                eski.update({
-                    "sema": dr.SEMA_SURUMU, "yazildi": time.time(), "pid": os.getpid(),
-                    "baslangic_zamani": self.baslangic, "durum": self.durum, "adim": self.adim,
-                    "hata_mesaji": self.hata_mesaji, "yeniden_deneme_sn": self.yeniden_deneme_sn,
-                    "webhook_url": self.webhook_url, "webhook_adresi_degisti": self.adres_degisti,
-                    "eski_adres": self.eski_adres, "tunel_acik": acik,
-                    "tunel": {"durum": self.durum_tunel, "acik": acik, "son_saglik": self.son_saglik},
-                })
-                dr.atomik_yaz(dr.DURUM_DOSYASI, eski)
+                dr.atomik_yaz(dr.DURUM_DOSYASI, self.durum_sozlugu())
             except Exception as e:
                 log.warning("durum dosyası yazılamadı: %s", e)
             self.durum_dur.wait(self.ayar["durum_sn"])
-
-    def durum_detay_dongusu(self):
-        """İstatistikleri ayrıca güncelle; bu iş yavaşlasa da canlılık kalp atışı sürer."""
-        while not self.durum_dur.is_set():
-            try:
-                d = self.durum_sozlugu()
-                d.update(yazildi=time.time(), pid=os.getpid(), durum=self.durum, adim=self.adim,
-                         hata_mesaji=self.hata_mesaji, yeniden_deneme_sn=self.yeniden_deneme_sn)
-                dr.atomik_yaz(dr.DURUM_DOSYASI, d)
-            except Exception as e:
-                log.warning("ayrıntılı durum yazılamadı: %s", e)
-            self.durum_dur.wait(15)
 
     # --- canlı olay tespiti ---
     def _tespit_thread(self):
@@ -527,43 +498,53 @@ class Dinleyici:
         tol = ayar["sogume_sn"]
         simdi = time.time()
         etiketler = olaylar.etiketleri_oku()
+        # bilgisayar kapalıyken kutuda biriken mesajlar teslim edildiyse o aralık da taranır
+        geri = max(self.ayar["tespit_veri_saat"] * 3600, self.alici.gecikmeli_pencere() if self.alici else 0)
         for slug in self.sluglar:
-            for c in tespit_mod.tespit_et(slug, ayar, self.ayar["tespit_veri_saat"] * 3600):
-                if olaylar.silindi_mi(c, tol):
-                    continue
-                bilinen = olaylar.bilinen_mi(c, tol)
-                if bilinen and simdi - c["bitis"] > 900:
-                    continue  # bitmiş eski olay, dokunma
-                gun, no, klasor = olaylar.numara_ver(c, tol)
-                olaylar.meta_yaz(klasor, gun, no, c, olaylar.etiket_bul(c, tol, etiketler))
-                anahtar = (gun, no)
-                yeni = not bilinen
-                if not yeni and anahtar in self.bildirilen and c["guc"] >= self.bildirilen[anahtar] * 1.2:
-                    tur = "olay_guncelle"
-                elif yeni:
-                    tur = "olay"
-                else:
-                    continue
-                bildirildi = simdi - c["an"] <= self.ayar["bildirim_max_yas_sn"]
-                if tur == "olay" and not bildirildi:
-                    log.info("eski olay kaydedildi (bildirim yok): #%03d %s", no, slug)
-                    uretim_k.doldur_siraya_ekle(klasor)
-                    continue
-                self.bildirilen[anahtar] = c["guc"]
-                saat = tespit_mod.kick_saati(c["an"]).strftime("%H:%M:%S")
-                vod = tespit_mod.sure_yaz(c["vod_sn"]) if c["vod_sn"] is not None else None
-                log.info("OLAY #%03d %s %s güç %.1fx%s", no, slug, saat, c["guc"], " (güncelleme)" if tur != "olay" else "")
-                dr.olay_akisina_ekle({
-                    "zaman": simdi, "tur": tur, "olay_no": no, "tarih": gun, "yayinci": slug,
-                    "saat": saat, "puan": round(c["guc"], 2), "vod_zamani": vod,
-                    "klasor_yolu": str(klasor),
-                    "metin": f"{slug} {saat} — güç {c['guc']:.1f}x" + (f" — VOD {vod}" if vod else "")})
-                uretim_k.doldur_siraya_ekle(klasor)   # PDF/yorum/kesit_bekliyor (modül yoksa atlanır)
-                if tur == "olay":
-                    bildir(f"OLAY: {slug} — güç {c['guc']:.1f}x", f"Kick saati {saat}. Kick'te hemen klip al.", acil=True)
+            try:
+                self._yayinci_tespit(slug, ayar, tol, simdi, etiketler, geri)
+            except Exception:
+                log.exception("canlı tespit hatası (%s); diğer yayıncılar sürüyor", slug)
+
+    def _yayinci_tespit(self, slug, ayar, tol, simdi, etiketler, geri):
+        for c in tespit_mod.tespit_et(slug, ayar, geri):
+            bilinen = olaylar.bilinen_mi(c, tol)
+            if bilinen and simdi - c["bitis"] > 900:
+                continue  # bitmiş eski olay, dokunma
+            gun, no, klasor = olaylar.numara_ver(c, tol)
+            olaylar.meta_yaz(klasor, gun, no, c, olaylar.etiket_bul(c, tol, etiketler))
+            anahtar = (gun, no)
+            yeni = not bilinen
+            if not yeni and anahtar in self.bildirilen and c["guc"] >= self.bildirilen[anahtar] * 1.2:
+                tur = "olay_guncelle"
+            elif yeni:
+                tur = "olay"
+            else:
+                continue
+            bildirildi = simdi - c["an"] <= self.ayar["bildirim_max_yas_sn"]
+            if tur == "olay" and not bildirildi:
+                log.info("eski olay kaydedildi (bildirim yok): #%03d %s", no, slug)
+                uretim_k.doldur_siraya_ekle(klasor)
+                continue
+            self.bildirilen[anahtar] = c["guc"]
+            saat = tespit_mod.kick_saati(c["an"]).strftime("%H:%M:%S")
+            vod = tespit_mod.sure_yaz(c["vod_sn"]) if c["vod_sn"] is not None else None
+            log.info("OLAY #%03d %s %s güç %.1fx%s", no, slug, saat, c["guc"], " (güncelleme)" if tur != "olay" else "")
+            dr.olay_akisina_ekle({
+                "zaman": simdi, "tur": tur, "olay_no": no, "tarih": gun, "yayinci": slug,
+                "saat": saat, "puan": round(c["guc"], 2), "vod_zamani": vod,
+                "klasor_yolu": str(klasor),
+                "metin": f"{slug} {saat} — güç {c['guc']:.1f}x" + (f" — VOD {vod}" if vod else "")})
+            uretim_k.doldur_siraya_ekle(klasor)   # PDF/yorum/kesit_bekliyor (modül yoksa atlanır)
+            if tur == "olay":
+                bildir(f"OLAY: {slug} — güç {c['guc']:.1f}x", f"Kick saati {saat}. Kick'te hemen klip al.", acil=True)
 
     def kapat(self):
         self.durum = "kapali"
+        try:
+            self.uyku_e.birak()
+        except Exception:
+            pass
         if self.klip_dur:
             self.klip_dur.set()
         try:
@@ -604,6 +585,7 @@ def main():
     if kotu:
         raise SystemExit(f"Geçersiz yayıncı adı (yalnız a-z, 0-9, _, -): {', '.join(kotu)}")
     d = Dinleyici(sluglar, a.sure)
+    d.sabit_liste = bool(a.yayincilar)
 
     def sinyal(*_):
         if d.durdur:  # ikinci Ctrl+C: beklemeden çık (tünel tutucu açık kalır)
@@ -621,13 +603,10 @@ def main():
     if not kilit.al():
         from olayani.kilit import tutan_pid
         raise SystemExit(f"Dinleyici zaten çalışıyor (pid {tutan_pid(dr.DURUM_KLASORU / 'dinleyici.kilit')}).")
-    dr.komut_al()  # Eski süreçten kalmış bir Windows komutunu yeni oturuma taşımayız.
     dr.atomik_yaz(dr.PID_DOSYASI, {"pid": os.getpid(), "baslangic": d.baslangic})
     d.durum_dur = threading.Event()
     d.durum_thread = threading.Thread(target=d.durum_dongusu, daemon=True, name="durum")
     d.durum_thread.start()
-    d.durum_detay_thread = threading.Thread(target=d.durum_detay_dongusu, daemon=True, name="durum-ayrinti")
-    d.durum_detay_thread.start()
     try:
         d.calis()
     except Durdur:
@@ -640,7 +619,6 @@ def main():
         finally:
             d.durum_dur.set()
             d.durum_thread.join(3)
-            d.durum_detay_thread.join(3)
             try:
                 dr.atomik_yaz(dr.DURUM_DOSYASI, d.durum_sozlugu())  # son durum: kapali
             except Exception:

@@ -9,6 +9,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import sistem
 from ..kick_api import KOD, KOK
 from ..kilit import tutan_pid, tutuluyor
 from . import ayar as ayarlar
@@ -113,14 +114,12 @@ def motor_baslat():
     pid = motor_pid()
     if pid:
         return pid
-    py = (KOD / ".venv" / "Scripts" / "python.exe" if os.name == "nt"
-          else KOD / ".venv" / "bin" / "python")
     (KOK / "logs").mkdir(exist_ok=True)
     o.KLASOR.mkdir(parents=True, exist_ok=True, mode=0o700)
     cikti = open(KOK / "logs" / "kesit_cikti.log", "ab")
     try:
-        pr = subprocess.Popen([str(py if py.exists() else sys.executable), "-m", "olayani.kesit_servisi"], cwd=KOD,
-                              stdout=cikti, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+        pr = subprocess.Popen(sistem.ayri_grup_oneki() + [sistem.python_yolu(KOD), "-m", "olayani.kesit_servisi"], cwd=KOD,
+                              stdout=cikti, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **sistem.yeni_oturum_ayari(),
                               env={**os.environ, "OLAYANI_KOK": str(KOK)})
     finally:
         cikti.close()
@@ -132,13 +131,7 @@ def motor_durdur(zaman_asimi=20):
     pid = motor_pid()
     if not pid:
         return True
-    try:
-        if os.name == "nt":
-            _komut(komut="durdur")
-        else:
-            import signal
-            os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
+    if sistem.surec_sonlandir_sonuc(pid) == "yok":
         return True
     bitis = time.time() + zaman_asimi
     while time.time() < bitis:
@@ -347,7 +340,7 @@ def kesit_al(tarih, no=None, yeniden=False, on_pay_sn=None, son_pay_sn=None, min
         neden = "duraklatildi"
     elif m.get("durum") == "bekliyor_engel":
         neden = "engel"
-    elif m.get("saat_kullanim", 0) >= m.get("saat_sinir", 1 << 30):
+    elif m.get("saat_dolu", m.get("saat_kullanim", 0) >= m.get("saat_sinir", 1 << 30)):
         neden = "saatlik_sinir"
     return KesitSonucu2(not neden, neden, _durum_nesnesi(kl, b))
 

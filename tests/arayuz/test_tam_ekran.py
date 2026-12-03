@@ -183,7 +183,8 @@ def test_od_giris_cikis(od, tuzak, gozcu_log):
     oy.tam_ekran(); q.wait(100)
     assert not oy.tam_aktif and not p.isFullScreen()
     assert od.cag == [] and oy.kutu.minimumSize() == oy.kutu.maximumSize(), "kutu sabit boyutu geri gelmeli"
-    assert oy.sekmeler.isVisibleTo(p)
+    # çıkışta yerleşim 150 ms ertelenip bir kez yeniden kurulur (v3); sekmeler o sırada geçici gizli olabilir
+    q.waitUntil(lambda: oy.sekmeler.isVisibleTo(p), timeout=2000)
     _gercek_log_degismedi(gozcu_log)
 
 

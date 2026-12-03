@@ -172,10 +172,12 @@ def bk(pencere_yap, onz, qtbot, monkeypatch):
 
 def test_bekci_bandi_gosterir_gizler_dugme_ve_video_birakir(bk):
     q, k, s = bk.q, bk.k, bk.s
-    assert not s.bekci.isVisibleTo(s) and not bk.ana.bekci.isVisibleTo(bk.ana)
+    assert s.bekci is bk.ana.bekci, "tek ortak bekçi bandı: ekranlar arası çift kart çıkmaz"
+    assert not s.bekci.isVisible() and not bk.p.ust_katman.isVisible()
     q.waitUntil(lambda: bool(bk.ekranlar), timeout=5000)
     k._olay({"tur": "bekci_durdurdu", "rss_mb": 2048.0, "esik_mb": 1024.0}); q.wait(150)
-    assert s.bekci.isVisibleTo(s) and not bk.ana.bekci.isVisible()      # ana ekran sayfası gizli
+    q.waitUntil(lambda: s.bekci.isVisible(), timeout=3000)                  # üst katmanda yüzer (sayfanın yerleşimine girmez)
+    assert bk.p.ust_katman.isVisible()
     assert "1 GB" in s.bekci.yazi.text()
     assert all(e.silindi or e.birakildi for e in bk.ekranlar), "bekçi durdurunca mpv/GL bırakılmalı"
     assert s.video.ekran is None or s.video.ekran.silindi
@@ -185,14 +187,14 @@ def test_bekci_bandi_gosterir_gizler_dugme_ve_video_birakir(bk):
     q.wait(1700)                       # bandın 1,5 sn'lik düğme zamanlayıcısı pencere silinmeden dolsun (bekci_bandi.py:30 korumasız)
     assert s.bekci.dugme.isEnabled()
     k._olay({"tur": "bekci_acildi", "rss_mb": 300.0, "esik_mb": 1024.0}); q.wait(150)
-    assert not s.bekci.isVisibleTo(s)
+    assert not s.bekci.isVisible()
 
 
 def test_bekci_bandi_ana_ekranda(bk):
     k, ana, q = bk.k, bk.ana, bk.q
     bk.p.gezin("ana"); q.wait(100)
     k._olay({"tur": "bekci_durdurdu", "rss_mb": 3000.0, "esik_mb": 2048.0}); q.wait(100)
-    assert ana.bekci.isVisible() and "2 GB" in ana.bekci.yazi.text()
+    q.waitUntil(lambda: ana.bekci.isVisible(), timeout=3000); assert "2 GB" in ana.bekci.yazi.text()
     k._olay({"tur": "bekci_acildi"}); q.wait(100)
     assert not ana.bekci.isVisible()
 

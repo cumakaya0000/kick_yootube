@@ -69,7 +69,39 @@ def _ffmpeg(args, zaman=900):
         log(f"[kesim] uyarı: {r.stderr.strip()[-200:]}")
 
 
-def segmentlerden_kes(ts_listesi, ilk_pdt_unix, hedefler, hassas=False):
+def _akilli_kes(liste, kfler, bg, eg, gecici, tmp):
+    """Akıllı kesim: yalnız bg ile sonraki anahtar kare arasındaki ilk GOP kayıpsıza yakın kodlanır, geri kalan KOPYA;
+    parçalar MPEG-TS üstünden birleşir (SPS/PPS satır içi kalır), ses kaynaktan kopyalanır. Uygun değilse RuntimeError."""
+    sonraki = [k for k in kfler if k > bg + 0.05]
+    if not sonraki or sonraki[0] >= eg - 0.5:
+        raise RuntimeError("akıllı kesim uygun değil")
+    k2 = sonraki[0]
+    tmp = Path(tmp)
+    a, b, lst = tmp / "a.ts", tmp / "b.ts", tmp / "ac.txt"
+    ts_ek = ["-an", "-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts"]
+    ek_a = ["-ss", f"{bg:.3f}", "-i", liste, "-t", f"{k2 - bg:.3f}", "-map", "0:v:0", "-fps_mode", "passthrough"]
+    try:
+        _ffmpeg(ek_a + video_kodlayici(17, "veryfast") + ts_ek + [a])
+    except RuntimeError as e:
+        if "bellek" in str(e):
+            raise
+        _ffmpeg(ek_a + video_kodlayici(17, "veryfast", nvenc=False) + ts_ek + [a])
+    _ffmpeg(["-ss", f"{k2 + 0.005:.3f}", "-i", liste, "-t", f"{eg - k2:.3f}", "-map", "0:v:0", "-c:v", "copy",
+             "-bsf:v", "h264_mp4toannexb", "-avoid_negative_ts", "make_zero"] + ts_ek + [b])
+    ses = tmp / "ses.m4a"      # çıkış tarafı -ss: kopyada paket bazında tam kesim (giriş -ss video anahtar karesine atlar)
+    _ffmpeg(["-i", liste, "-vn", "-map", "0:a:0", "-ss", f"{bg:.3f}", "-t", f"{eg - bg:.3f}", "-c:a", "copy", ses])
+    try:
+        vs = float(_ffprobe(["-select_streams", "v:0", "-show_entries", "stream=start_time", "-of", "csv=p=0", str(a)]).strip() or 0)
+    except ValueError:
+        vs = 0.0
+    lst.write_text(f"ffconcat version 1.0\nfile '{a}'\nfile '{b}'\n", encoding="utf-8")
+    _ffmpeg(["-itsoffset", f"{-vs:.4f}", "-f", "concat", "-safe", "0", "-protocol_whitelist", "file,concat", "-i", lst, "-i", ses,
+             "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
+             "-f", "mp4", gecici])
+
+
+def segmentlerden_kes(ts_listesi, ilk_pdt_unix, hedefler, hassas=False, akilli=True):
+    """akilli (hassas=False iken): başlangıç anahtar kareye denk değilse akıllı kesim (tam istenen an); olmazsa anahtar kareden kopya."""
     sonuclar = []
     ts = [Path(p) for p in ts_listesi]
     try:
@@ -115,6 +147,8 @@ def segmentlerden_kes(ts_listesi, ilk_pdt_unix, hedefler, hassas=False):
                     kes_yedek = ["-i", liste, "-ss", f"{gb:.3f}", "-t", f"{eg - gb:.3f}", "-map", "0:v:0", "-map", "0:a:0?",
                                  *video_kodlayici(17, "veryfast", nvenc=False), "-c:a", "copy", "-fps_mode", "passthrough"]
                     gercek = gb
+                elif akilli and onceki and bg - onceki[-1] > 0.2 and _akilli_dene(liste, kfler, bg, eg, gecici, tmp):
+                    kes, gercek = None, bg
                 else:
                     kf = onceki[-1] if onceki else kfler[0]
                     gercek = kf
@@ -122,13 +156,14 @@ def segmentlerden_kes(ts_listesi, ilk_pdt_unix, hedefler, hassas=False):
                            "-c", "copy"]
                 son = ["-avoid_negative_ts", "make_zero", "-movflags", "+faststart", "-f", "mp4", gecici]
                 try:
-                    _ffmpeg(kes + son)
+                    if kes is not None:
+                        _ffmpeg(kes + son)
                 except RuntimeError as e:
                     if not hassas or "bellek" in str(e) or "nvenc" not in " ".join(map(str, kes)):
                         raise
                     log(f"[kesim] NVENC başarısız, libx264'e düşülüyor: {e}")
                     _ffmpeg(kes_yedek + son)
-                d = dogrula(gecici, eg - gercek, tolerans_sn=2.5)
+                d = dogrula(gecici, eg - gercek, tolerans_sn=0.6 if kes is None else 2.5)
                 if not d["ok"]:
                     raise RuntimeError(d["hata"])
                 os.replace(gecici, yol)
@@ -140,6 +175,20 @@ def segmentlerden_kes(ts_listesi, ilk_pdt_unix, hedefler, hassas=False):
                 log(f"[kesim] {yol.name}: {r['hata']}")
             sonuclar.append(r)
     return sonuclar
+
+
+def _akilli_dene(liste, kfler, bg, eg, gecici, tmp):
+    """Akıllı kesimi dener; başarılı ve doğrulanmışsa True (gecici yazıldı), değilse False (anahtar kareden kopyaya düşülür)."""
+    try:
+        _akilli_kes(liste, kfler, bg, eg, gecici, tmp)
+        d = dogrula(gecici, eg - bg, tolerans_sn=0.6)
+        if d["ok"]:
+            return True
+        log(f"[kesim] akıllı kesim doğrulanamadı, anahtar kareden kopya: {d['hata']}")
+    except Exception as e:
+        log(f"[kesim] akıllı kesim yapılamadı, anahtar kareden kopya: {str(e)[:150]}")
+    Path(gecici).unlink(missing_ok=True)
+    return False
 
 
 def dogrula(yol, beklenen_sn, tolerans_sn=3.0):

@@ -266,7 +266,7 @@ Yeniden açılışta durum kalıcıdır (`webhook_adresi_degisti` true ise doğr
 
 **Bant E — Otomatik kesit duraklatıldı** (turuncu varyant, en düşük öncelik; chat'i etkilemez): "Otomatik kesit duraklatıldı — Kick 3 kez engelledi." + [Devam Et] → **§16.5**.
 
-**Bant C — Webhook Kick'te kapalı** (bordo): "Kick webhook'u kapatmış. Mesaj gelmiyor." [Yeniden aç] [Ayrıntı]. **Bant D — Bağlantı yok:** "İnternete ulaşılamıyor. Telefon proxy'si açık mı? (10.29.255.240:1080)" [Tekrar dene] [Ağ ayarları].
+**Bant C — Webhook Kick'te kapalı** (bordo): "Kick webhook'u kapatmış. Mesaj gelmiyor." [Yeniden aç] [Ayrıntı]. **Bant D — Bağlantı yok:** "İnternete ulaşılamıyor. Telefon proxy'si açık mı? (10.0.0.1:1080)" [Tekrar dene] [Ağ ayarları].
 
 ---
 
@@ -1206,7 +1206,6 @@ Amaç: yayıncı kartına bakınca yayının ne durumda olduğunu görmek; Yayı
 Sayfa yapısı: üstte başlık satırı (§5.1 aynen, [Kick'te aç ↗] sağda). Altında iki sütun:
 - **SOL (kaydırılır):** Video kartı → Mesaj hızı grafiği → Yayın bilgileri → Bu yayıncının anları (§5.1.2-5.1.3 aynen, sırası bu).
 - **SAĞ (sabit, sayfa kaydırılsa da yerinde; yükseklik = pencere içeriği):** Canlı chat (`ChatAkisi`, §5.1.1).
-- Chat başlığının altında bu yayıncı için **Kesit almaya başla / Kesiti durdur** ve kalite (`En yüksek`, `1080p`, `720p`, `480p`) kontrolleri bulunur. Başlat, yayıncı kesitlerini etkinleştirir ve kapalıysa dinleyici/tünel/webhook sürecini başlatır; durdurma chat dinlemesini kapatmaz.
 
 | Pencere | Kullanılabilir | Sol | Sağ (chat) | Video |
 |---|---|---|---|---|
@@ -1219,8 +1218,6 @@ Boşluk 16, video kartı iç boşluğu 0 (video kenardan kenara, köşe `r_kart`
 | ‹ RRaenee [CANLI]  Valorant · 12,4B izl. · 1:04:12                  [Kick'te aç ↗]    |
 |---------------------------------------------------+--------------------------------|
 | +-- VİDEO 580x326 (16:9, 360p) -----------------+ | +-- Canlı chat -- [⏸ Durdur] --+|
-|                                                   | | [Kesit almaya başla] [Kalite ▾]  ||
-| |                 [Kesit almaya başla] [Kalite ▾] |
 | |                                               | | |12:41:02 [mod] ali: oha  KEKW ||
 | |  (sol üstte) [CANLI]        (sağ üst) [vol-x] | | |12:41:03 [abn] veli: sjsjsj   ||
 | |                                               | | |  ... görüntüyle hizalı akar  ||
@@ -1300,7 +1297,7 @@ Tıklayınca Ayarlar → Önizleme'ye gider (`gezin("ayarlar", bolum="onizleme")
 ### 17.6 Bileşenler ve iş bölümü
 | Bileşen | Sahip | Not |
 |---|---|---|
-| `CanliVideo` (libmpv; Linux'ta `QOpenGLWidget` render API, Windows'ta `wid` + D3D11; 720p varsayılan; ses kapalı başlar) | F1 | durma/başlama sinyalleri, gecikme ölçümü, `Bağlanıyor…` |
+| `CanliVideo` (libmpv, `QOpenGLWidget`, Wayland render API; 360p30; ses kapalı başlar) | F1 | durma/başlama sinyalleri, gecikme ölçümü, `Bağlanıyor…` |
 | `EslemeSeridi` (gecikme + chat eşitleme metni, "Canlıya atlandı") | F1 | |
 | `ChatAkisi` hizalı mod (`hizali=True`, video saatine göre tamponlu, "Canlıya dön · n yeni") | F1 | mevcut `ChatAkisi`'nı genişletir |
 | Yayıncı Detay yerleşimi (§17.1), `YayinciKarti` canlı kare + çapraz solma (§17.2) | F1 | |
@@ -1319,3 +1316,285 @@ Sözleşmenin tek kaynağı **docs/servis_api.md §14** (fonksiyon, sinyal ve al
 - **Hizalı chat:** canlı chat satırları Kick `created_at` zamanıyla (video saati ile aynı eksen) gelir; `onizleme_konum(kanal, kick_zamani)` arayüzden bildirilir; `canli_geride_sn(kanal)` (gecikme, 1 sn'de bir) ve `chat_kaymasi_sn(kanal)`; sinyal `canliya_atlandi(kanal)`.
 - **Durum:** `onizleme_durumu(kanal)` → `calisiyor | kapali | detay_kapali | sinir_doldu | hata | cevrimdisi`; `kesit_iniyor` (bool, "düşük öncelikte" notu için `motor_durumu` yeter).
 - **Güvenlik:** önizleme hata verirse yalnız log + sessiz durum; chat dinleme, kesit indirme ve uyarı bandı hiç etkilenmez. Testlerde ağ yok: sahte kare/adres üreten `sahte` mod.
+
+---
+
+## v3 (2026-11-30) — Büyük hedef ekranları
+
+Bu bölüm §1-§17'yi silmez; üstüne ekler. Çelişki olursa **v3 geçerlidir**. Renk, tipografi, boşluk, köşe, ikon, hareket, bileşen adları §1-§3'ten aynen alınır (yeni ham hex yok). Yeni ikonlar (Lucide): `youtube`, `history`, `scissors`, `wand-2`, `crop`, `calendar-clock`, `key-round`, `heart`, `badge-info`, `circle-help`, `monitor-play`.
+
+### v3.0 Genel kurallar
+
+**Menü artık 5 öğe** (Ctrl+1…5): Ana Ekran · Olaylar · YouTube · Geçmiş yayınlar · Ayarlar. "Hakkında" ayrı sekme DEĞİL: menünün en altında (sürüm yazısının yerinde) `v0.1.0 · Hakkında` bağlantısı ve Ayarlar'ın son bölümü. Başka yeni ekran yok.
+
+**v3'te değişenler**
+| Eski kural | v3 |
+|---|---|
+| §2.2 menü 3 öğe | 5 öğe; alt satır `v0.1.0 · Hakkında` |
+| §7 Olay Detay yalnız ham kesit | üstte ham, altında "Neden olay?" + katlanır "Oto edit" |
+| §6/§16.2 Olaylar sırası "saat" | varsayılan sıra puan; "Videoluk / Tümü" sekmeleri (CLAUDE.md kararı) |
+| §2.3 Tünel çipi "Adres değişti" | Bağlantı çipi (v3.8): sağlayıcı + sabit/değişken |
+| §3.3 adres değişti bandı | aynı bant; metni "panelde güncelle: <adres>" (ngrok sabitken bant hiç çıkmaz) |
+| §1.4 boş alan | "Veri yok" yazısı YASAK (v2 kuralı korunur, v3'te her ekran için metin yazıldı) |
+
+**Boş alan kuralı (tek şablon):** hiçbir kart/liste "Veri yok", "—" ya da boş kutu göstermez. `BosDurum`: 48 px soluk ikon + tek cümle "ne oldu, ne yapılır" + en çok 1 düğme. Yükleniyor = `Iskelet` (10 sn sonra "Biraz uzun sürüyor… [Tekrar dene]"). Hata = `HataPaneli` (başlık + neden + [Tekrar Dene] [Ayrıntı]). Taklit = üstte `Rozet("Deneme verisi", bilgi)` + 1 satır "Gerçek hesap bağlı değil; gördüklerin örnektir." (dolgu değil, mavi ince bant, 32 px).
+
+**Duyarlı sınıflar (v3, içerik genişliği = pencere − menü 232; 800 px pencerede menü 64 px'e daralır, yalnız ikon):**
+| Ad | Pencere | İçerik | Kural |
+|---|---|---|---|
+| `XS` | 800–1023 | 736–959 | menü ikon-only (64), tek sütun, kenar 16, sağ paneller alta iner, tablo → kart satırı, çipler kısaltılır (`Dinliyor`), ikincil düğmeler "Daha fazla ▾" |
+| `S` | 1024–1365 | §2.4 | iki sütun |
+| `L` | ≥1366 | §2.4 | tam düzen; içerik en çok 1800 |
+Min pencere 800x600 (v2'deki 1280x800 yerine). Düğme/sayı/saat kesilmez (§2.5). Kısaltılan çip: ilk 24 karakter + "…" ve ipucu. Tüm yeni ekranlarda ilk görünüm (kaydırmasız) = amaç + ana düğme.
+
+**Ortak v3 bileşenleri** (hepsi `arayuz/ortak/v3_bilesenler.py`, sahip F1; F2 yalnız kullanır, değiştirmez; istek patrona):
+- `PuanRozeti(puan, boyut)` yuvarlak 0-100: ≥70 `sari` dolgu + `yazi_ters`; 50-69 `sari` çerçeve; <50 `cizgi_guclu` çerçeve + `yazi2`. Altında/yanında 12 px kısa gerekçe, tooltip tam gerekçe. `puan=None` → gri "Hesaplanıyor…" / `[Puanla]` düğmesi (v3.2).
+- `ZamanCubugu(sure, isaret_sn=None, tutamaclar=0|2, saniye_degisti)` 8 px yükseklik `yukseltilmis` çubuk, `marka` doluluk, `sari` elmas işaret; 2 tutamaçta aralık `marka_soluk`; tutamak 20 px, klavye ←/→ 1 sn, Shift 10 sn.
+- `KuyrukSatiri(kucuk, baslik, durum, yuzde, alt_metin, eylemler)` tek tanım, YouTube yükleme + geçmiş indirme + oto edit ilerlemesi kullanır. Yükseklik 64 (XS'de 2 satır, eylemler `ellipsis`).
+- `SinirKutusu(baslik, maddeler, ikon)` `bilgi_soluk` zemin, 1 px `bilgi` %40, sol 3 px `bilgi` şerit; katlanır ("Ayrıntı ▾").
+- Onay diyalogu yeni yazılmaz: §3 `Onay` (F2'nin) kullanılır; F1 gerektiğinde onu içe aktarır, değiştirmez.
+- `SahteVeriBandi(metin)` taklit bandı (üstte). `HesapYokKarti(baslik, metin, dugme)` = `BosDurum` + birincil düğme.
+
+### v3.1 Olay Detay v3 (F2: `arayuz/ekranlar/olay_detay.py` + `olay_detay_v3.py`)
+**Amaç:** "Bu an paylaşmaya değer mi, neden?" sorusunu tek bakışta yanıtla; ham ve edit dosyasını ayır.
+
+Sıra (yukarıdan aşağı, tek sütun kaydırma; L'de 2 sütun): ① başlık+dosya şeridi ② ham oynatıcı ③ Neden olay? ④ Oto edit (katlanır) ⑤ YouTube'a hazırla ⑥ §7/§16.3 eski bölümler (chat, dosya listesi, etiket) değişmeden altta.
+
+```
+XS 800x600 (içerik 736, tek sütun)
++--------------------------------------------------------------+
+| < Olaylar   #006 · rraenee · 00:48:12        (78) Videoluk   |
++--------------------------------------------------------------+
+| HAM KESİT  kesit.mp4 · 1080p60 · 38 sn      [Klasörü aç]     |
+| +----------------------------------------------------------+ |
+| |                  oynatıcı 16:9                           | |
+| +----------------------------------------------------------+ |
+| |>  0:21 / 0:38  ==========*====<>=====   [Asıl an burada] | |
+| +----------------------------------------------------------+ |
+| NEDEN OLAY?                                    (78) PUAN     |
+| "Yayıncı kendi ettiği küfürden sonra kahkahaya boğuldu."     |
+| Kesitte 0:21 · [0:21'e atla]                                 |
+| KANCA: "Bunu kimse beklemiyordu"                  [Kopyala]  |
+| i Chat kaydı yok; ses, görüntü ve transkriptle değerlendirildi.|
+| > OTO EDİT (isteğe bağlı)         edit yok   [Hazırla ▾]     |
+| [YouTube'a hazırla]                                          |
++--------------------------------------------------------------+
+
+L 1920x1080 (içerik 1688; sol 2/3 video, sağ 1/3 kartlar)
++-------------------------------------------+-----------------------+
+| HAM KESİT  oynatıcı (16:9, ≤1000 px)      | NEDEN OLAY?  (78)     |
+|                                           | gerekçe 3-4 satır     |
+| zaman çubuğu + işaretler                  | 0:21'e atla / Kanca   |
++-------------------------------------------+-----------------------+
+| OTO EDİT  [Üret]  seçenekler (satırda)    | oto_edit.mp4 (dikey)  |
++-------------------------------------------+-----------------------+
+```
+
+**Dosya şeridi (her zaman görünür):** iki çip yan yana. `Ham: kesit.mp4` (nokta `canli`, "hiç değişmez" tooltip) ve `Edit: oto_edit.mp4` (yoksa gri "henüz yok"). Oynatıcı başlığında hangi dosyanın oynadığı yazar: `HAM KESİT · kesit.mp4` ya da `OTO EDİT · oto_edit.mp4`; iki oynatıcı asla aynı kutuda karışmaz (edit ikinci oynatıcı, dikey 9:16, ham yanında/altında).
+
+**"Neden olay?" kartı (`NedenOlayKarti`):**
+- Sol: `PuanRozeti` 64 px + etiket "Video değeri". Yanında satır: `Videoluk` rozeti (≥ eşik; eşik `videoluk_esigi()`).
+- Gerekçe: `t_govde`, ≤4 satır, "Devamı". Altında iki küçük çubuk "Sinyal 39 · Yapay zekâ 81" (yalnız L'de; tooltip "Chat, ses ve görüntü sinyali / yerel model yorumu").
+- Zaman çubuğunda `saniye` işareti (sarı elmas); düğme `[0:21'e atla]` (oynatıcıyı o saniyeye götürür ve oynatır). `saniye=None` ise düğme yok, metin "Tam saniye belirlenemedi."
+- Kanca cümlesi: tırnaklı, `t_baslik2`, yanında `[Kopyala]` ("Kanca kopyalandı ✓").
+- Chat yoksa (`chat_var=False`): `SinirKutusu` bilgi: "Chat kaydı yok; ses, görüntü ve transkriptle değerlendirildi."
+- Durumlar: değerlendirilmedi → `BosDurum` "Bu an henüz puanlanmadı." + `[Şimdi puanla]` (`video_degeri_hesapla`); hesaplanıyor → `Iskelet` + "Puanlanıyor… (bu iş düşük öncelikte, bilgisayarı yormaz)"; hata (`llm_hata`) → bordo mini panel "Yapay zekâ yorumu alınamadı. Puan yalnız ses ve chat sinyalinden." + `[Tekrar dene]`; LLM kapalı → bilgi "Yapay zekâ yorumu kapalı (Ayarlar → Modeller)."
+
+**Oto edit bölümü (`OtoEditBolumu`, varsayılan KATLANMIŞ; başlık satırı `wand-2` "Oto edit — dikey, altyazılı sürüm" + sağda durum çipi):**
+```
+> OTO EDİT   Dikey 1080x1920 · altyazılı · ham kesit değişmez   [Hazırla]
+  Seçenekler:  [x] Altyazı  [x] Yakınlaştırma  [x] Boşlukları kes  [x] Chat yorumları
+  Yüz kamerası:  Otomatik bulundu ✓   [Kutuyu düzelt…]
+  [oto_edit.mp4 oynatıcı 9:16]   [Klasörü aç]  [Yeniden üret]
+```
+- Seçenekler dört `Anahtar`; hepsi açık varsayılan (Ayarlar → Oto edit'ten). Değiştirince `[Yeniden üret]` etkinleşir.
+- Düğmeler: `[Hazırla]` (birincil, edit yokken) → üretirken `KuyrukSatiri` benzeri ilerleme "Altyazı hazırlanıyor… %42" (adımlar: Kelimeler çözülüyor · Boşluklar kesiliyor · Yerleşim · Kodlama) + `[Vazgeç]`. Bittince `[Yeniden üret]` (ikincil; "Aynı ayarla farklı çeşitlilik için yeni tohum" tooltip), `[Klasörü aç]`, `[YouTube'a hazırla]` ham yerine edit'i seçer.
+- **Yüz kamerası düzeltme (`YuzKutusuDiyalogu`, 720 px diyalog):** kesitten tek kare gösterilir, üzerinde sürüklenebilir/boyutlanabilir dikdörtgen (`sari` 2 px, 8 tutamak 12 px, dışı `perde`); sağda küçük önizleme "Dikeyde böyle görünür" (kamera üstte, oyun altta). Düğmeler: `[Kamera yok]` (kamerasız yerleşim), `[Otomatiğe dön]`, `[Vazgeç]`, `[Kaydet ve yeniden üret]`. Kutu kaynak piksel oranına çevrilir.
+- Durumlar: kesit yok → düğme devre dışı + ipucu "Önce kesit inmeli."; hata → "Edit hazırlanamadı: <neden>" + `[Tekrar dene]` `[Ayrıntı]`; model yoksa altyazı kapalı uyarısı "Altyazı modeli yüklü değil, altyazısız hazırlanır. [Modelleri indir]"; "atlandi" (aynı ayar) → "Bu ayarla zaten hazırlandı." + `[Yine de yeniden üret]`.
+- Hizmet: `medya.oto_edit_uret(klasor, ayar, ilerleme)`, `oto_edit.json.yerlesim.yuz_kutusu` okuma, `ayar={"yuz_kutusu":..., "zorla":True}`.
+
+**`[YouTube'a hazırla]` (birincil, bölüm altı sağ):** edit varsa menü "Oto edit sürümünü / Ham kesiti" sorar (`Onay`), sonra YouTube sekmesinde Yükleme Düzenleyici'yi `gezin("youtube", olay=(tarih,no), dosya=...)` ile açar; hiçbir şey yüklenmez. Altında 12 px `yazi2`: "Bu düğme yalnız taslak hazırlar. Yüklemek için YouTube sekmesinde 'Yükle'ye basmalısın."
+
+**Servis eşlemesi:** `olay_nedeni(tarih,no)`, `video_degeri_hesapla`, `video_degeri_durumu`, `an_isaret` (var olan), `medya.oto_edit_uret`, `oto_edit.json`.
+
+### v3.2 Olaylar listesi v3 (F2: `arayuz/ekranlar/olaylar.py`)
+**Amaç:** Günün anlarını en değerliden başlayarak gör; hiçbirini gizleme.
+```
+XS 800x600
++--------------------------------------------------------------+
+| Olaylar            [Videoluk (7)] [Tümü (23)]     [Yenile]   |
+| [Bugün v] [Yayıncı v]  [Daha fazla filtre v]                 |
+| (78) 006 rraenee 00:48  Kendi küfründen sonra kahkaha  Kesit✓|
+| (64) 011 elraenn 01:12  Chat aynı anda "oha" yazdı     İniyor|
+| ( —) 019 pintipanda     Puanlanmadı          [Puanla]        |
++--------------------------------------------------------------+
+L 1920x1080: sütunlar: Puan | # | Yayıncı | Saat | Gerekçe (kısa, 1 satır) | Güç | Kesit | Etiket | eylemler
+```
+- Varsayılan sekme "Videoluk", sıra **puana göre azalan**; "Tümü" sekmesi aynı sırayı, eşik altı olaylarla verir. Sekme sayıları canlı. Sekme ipucu: "Videoluk: puanı en az 50 olanlar. Hiçbir olay silinmez; 'Tümü'nde hepsi durur."
+- Sıra seçici (sağ üst): `Puana göre` (varsayılan) · `Saate göre` · `Güç puanına göre`.
+- Satır: `PuanRozeti` (28 px, S/L'de rakam; XS'de rakam + renk) + 1 satır gerekçe (`t_kucuk yazi2`, `ElideRight`, tooltip tam gerekçe + "Kesitte 0:21") + mevcut kesit çipi, etiket, eylemler (§16.2).
+- Puansız satır: rozet yerine soluk "Puanlanmadı" + satır sonunda `[Puanla]` (tek olay) ; üst çubukta `[Hepsini puanla]` (`video_degeri_hesapla`); çalışırken "Puanlanıyor… 4/23".
+- Durumlar: yükleniyor → 6 `Iskelet` satır; Videoluk boş → `BosDurum` "Bugün videoluk bir an çıkmadı." + `[Tümü'ne bak]`; Tümü boş → "Bugün henüz olay yok. Dinleyici açık ve yayın sürüyorsa yeni anlar burada belirir." + `[Dinlemeyi Başlat]` (kapalıysa); hata → `HataPaneli` "Olaylar okunamadı."; taklit gerekmez.
+- Servis: `olaylari_puana_gore(gun, yayinci, sadece_videoluk)`, `videoluk_esigi()`, `video_degeri_durumu()`.
+
+### v3.3 YouTube paneli (F2: `arayuz/ekranlar/youtube.py`, `youtube_duzenleyici.py`, `youtube_kuyruk.py`)
+**Amaç:** Kanalın durumunu görmek ve hazırlanan videoyu, kullanıcı isteyince, YouTube'a yüklemek. **Otomatik yükleme yoktur.**
+
+Üstte her zaman görünen güvence şeridi (28 px, `canli_soluk`, `shield-check`): "Hiçbir şey kendiliğinden yüklenmez ya da yayınlanmaz. Yüklemeler Gizli başlar. Bu program YouTube'dan hiçbir şey silmez."
+
+```
+XS 800x600 (tek sütun, bölümler kaydırılır)
++--------------------------------------------------------------+
+| YouTube          Kanal: Olay Anı Kesit  o Bağlı   [Ayrıl v]  |
+| (guvence seridi)                                             |
+| [Abone 1.240] [İzlenme 58.300] [Video 34]                    |
+| KUYRUK (2)                          [+ Kesit seç]            |
+| [kare] Başlık…        Zamanlı 21:30  [Zamanla…][Yükle][⋯]   |
+| [kare] Başlık…        Yükleniyor %42 [Durdur]                |
+| SON VİDEOLAR (tablo → kart satırları, 5)                     |
+| 48 SAAT (grafik 160 px)    KOTA ▓▓░░ %2 · Sınırlar ▾         |
++--------------------------------------------------------------+
+L 1920x1080: sol 2/3 = kuyruk + son videolar tablosu; sağ 1/3 = özet kartları (3x1) + 48 saat grafiği + kota + Sınırlar kutusu
+```
+**Hesap bağlı değil (`HesapYokKarti`, panel yerine ya da üstüne):** başlık "YouTube hesabın bağlı değil". Metin: "Videoları buradan yükleyebilmek ve kanal bilgilerini görmek için Google'dan indirdiğin anahtar dosyasını seç, sonra hesabını bağla." Adımlı küçük liste: ① `[Google dosyasını seç]` (dosya diyaloğu `.json`) → "Dosya kaydedildi ✓" ② `[YouTube'u bağla]` (tarayıcı açılır; bekleme: "Tarayıcıda izin ver, sonra buraya dön…" + `[Vazgeç]`). `[Nereden alırım?]` yardım bağlantısı (docs/SENIN_YAPACAKLARIN.md özeti). Altında `SinirKutusu` "Test modunda bağlantı 7 günde bir yenilenir." Panel altında soluk örnek veri (taklit bandı: "Gerçek hesap bağlı değil; gördüklerin örnektir."), yükleme düğmeleri devre dışı, ipucu "Önce YouTube'u bağla."
+- `yeniden_baglan` durumu: sarı-turuncu bant "YouTube bağlantının süresi doldu. [Yeniden bağla]"; `kalan_gun ≤ 2`: "Bağlantın 2 gün içinde sona erecek. [Şimdi yenile]" (Test modunda 7 gün).
+
+**Bağlıyken bölümler:**
+1. **Kanal özeti** 3 `SayacKutusu`: Abone (`abone_gizli` ise "Gizli"), İzlenme, Video sayısı. Üstte kanal adı + `[Kanalı aç]` + `[Bağlantıyı kes]` (onay: "Bağlantı yalnız bu bilgisayardan kaldırılır. YouTube'daki videoların etkilenmez." [Vazgeç] [Bağlantıyı kes]).
+2. **Yükleme kuyruğu** (aşağıda).
+3. **Son videolar** tablosu (Küçük resim 56x32 · Başlık · Tarih · Gizlilik rozeti · İzlenme · Beğeni · Yorum · `external-link`). XS'de kart satırı, ikincil sayılar altta.
+4. **48 saat performansı** `HizGrafigi` ailesi (§1.4.1): saatlik artış `BarGraphItem`, çizim ≤1 Hz (veri 60 sn'de bir okunur, çizim değişmeyince yenilenmez); video seçici açılır liste. Altında 12 px: "İzlenme sayıları YouTube'dan gecikmeli gelir; saatlik değerler bizim anlık kayıtlarımızdır." Veri yoksa `BosDurum` "Henüz 48 saatlik kayıt birikmedi. Program açık kaldıkça saatte bir kayıt alınır."
+5. **Kota göstergesi:** çubuk `kullanilan / 10.000 birim`, altında "Bugün yaklaşık 200 birim kullanıldı · sıfırlanma 10:00". ≥%80 turuncu.
+6. **Sınırlar kutusu** (`SinirKutusu`, katlanır, `sinirlar.metinler()`): sırayla `gizli_kilit` ("Google doğrulamasından geçmemiş uygulamaların yüklemeleri YouTube tarafından Gizli'ye kilitlenebilir."), `kota` (günlük 10.000 birim; bir yükleme yaklaşık 100 birim), `token_7_gun`, `analytics_gecikme`, `otomatik_yok`. Metinler kodda `sinirlar.py`'den okunur; burada yazı sabitlenmez.
+
+**Yükleme kuyruğu (`YuklemeKuyrugu`, `KuyrukSatiri` kullanır):**
+| Sütun | İçerik |
+|---|---|
+| Küçük resim | 64x36 (`kucuk_resim`; yoksa `image-off`) |
+| Başlık | tek satır, ≤60 sayaç yoksa kırmızı nokta |
+| Durum rozeti | Taslak · Zamanlı · Yükleniyor · Durdu · Kesildi · Tamam · Hata · Gecikti |
+| İlerleme | çubuk + "%42 · 18 / 43 MB" |
+| Saat | "Bugün 21:30" (zamanlıysa) |
+| Eylemler | durumdan göre |
+Düğmeler (duruma göre, devre dışı olanlar ipucu söyler): **taslak** `[Yükle]` (birincil) `[Zamanla…]` `[Düzenle]` `[Kuyruktan çıkar]`; **zamanlı** `[Zamanlamayı iptal]` `[Şimdi yükle]` `[Düzenle]`; **yükleniyor** `[Durdur]`; **durdu/kesildi** `[Devam]` (kaldığı yerden) `[Kuyruktan çıkar]`; **tamam** `[YouTube'da aç]` `[Kuyruktan çıkar]`; **gecikti** (saat 30 dk'dan fazla geçti): "Zamanı geçti, kendiliğinden başlamadı." `[Şimdi yükle]` `[Yeni saat…]`. XS'de ana eylem görünür, kalanı "Daha fazla ▾".
+- `[Yükle]` tıklayınca gizlilik Gizli ise doğrudan başlar (tek tık, ama "Yükle" yazısı kullanıcı kararıdır); Gizli dışıysa **Onay**: başlık "Bu video herkese açık olacak" / "Yükleme bittiğinde video YouTube'da <Herkese açık|Listelenmemiş> olarak görünür. Emin misin?" [Gizli bırak] [Evet, <Herkese açık> yükle]. Varsayılan odak `[Gizli bırak]`.
+- `[Zamanla…]`: küçük diyalog tarih + saat, "Program o saatte açıksa yükler; kapalıysa başlatmaz, sana haber verir. YouTube'a zamanlama gönderilmez." [Vazgeç] [Zamanla]. Kuyruk üstünde sabit not: "Zamanlama yalnız bu programda tutulur. Saat gelince program açık olmalı."
+- Durumlar: kuyruk boş → `BosDurum` "Kuyruk boş. Bir olayın detayında 'YouTube'a hazırla'ya bas ya da [+ Kesit seç]." ; yükleme hata → satırda bordo "Yüklenemedi: <neden>" `[Tekrar dene]`; yükleme sırasında program kapanırsa `kesildi` "Yarım kaldı; Devam'a basarsan kaldığı yerden sürer."; kota dolu → `Yükle` devre dışı "Bugünkü kota doldu; yarın <saat>'te yenilenir."
+
+**Yükleme düzenleyici (`YuklemeDuzenleyici`, sağdan çekmece 560 px; XS'de tam ekran):**
+```
++- Yüklemeyi düzenle -------------------------------- [x] -+
+| Video: oto_edit.mp4 (dikey, 38 sn)        [Önizle]       |
+| Başlık                                      42 / 60      |
+| [__________________________________________]  [Yeni öneri]|
+| Açıklama                                                 |
+| [ ilk 2 satır ... / yayıncıyı öven metin /               |
+|   linkler / "Bu kanal bir kesit/hayran kanalıdır..." ]   |
+| ! "resmi" kelimesi yayıncıyla bağlantı izlenimi verebilir|
+| Etiketler  (oha) (yayın kesiti) (kick) (+ ekle)          |
+| Küçük resim  [k1][k2][k3][k4][k5][k6]  [Dosya seç…]      |
+| Gizlilik  (o) Gizli  ( ) Listelenmemiş  ( ) Herkese açık |
+| [Vazgeç]   [Taslağı kaydet]   [Kuyruğa ekle]             |
++----------------------------------------------------------+
+```
+- **Başlık** sayaç `42 / 60`; 55+ turuncu, >60 bordo + "Başlık en fazla 60 karakter olmalı."; tamamı büyük harf uyarısı.
+- **Açıklama:** çok satırlı, 8 satır yükseklik; altta canlı denetim listesi (`denetle_taslak`): her uyarı `alert-triangle` + cümle (ör. "'Resmi' ya da 'onaylı' gibi ifadeler kanalın yayıncıyla bağlantılı olduğunu düşündürebilir. Kaldır." ; "Açıklamada 'Bu kanal bir kesit/hayran kanalıdır' cümlesi yok."). Uyarı yükleme ENGELLEMEZ ama `[Kuyruğa ekle]` yanında "2 uyarı var" gösterir. Yayıncı övgüsü + linkler ayrı katlanır "Teşekkür ve bağlantılar ▾" (içerik Ayarlar şablonlarından, her videoda farklı).
+- **Etiketler:** `Cip` listesi (≤12; her çipte ×), girişe yazıp Enter; sayaç "8 / 12". Çip >24 karakterde "…".
+- **Küçük resim:** `adaylar()` kareleri 6 küçük resim (yatay 1280x720 / dikey) seçilebilir (seçili `sari` çerçeve), `[Dosya seç…]` (≤2 MB, "1280x720'ye getirilir"). Seçilmezse "Otomatik: kesit ortasından kare".
+- **`[Yeni öneri]` (LLM):** yükleniyor "Öneri hazırlanıyor… (yerel yapay zekâ, birkaç sn)"; 3 başlık seçeneği küçük sekme "Öneri 1 / 2 / 3"; kullanıcı seçer, düzenler. LLM yoksa: "Yapay zekâ kapalı; hazır şablondan sade bir öneri getirildi." Hata: "Öneri üretilemedi. Elle yazabilirsin. [Tekrar dene]". Önceki yazılanların üstüne yazmadan önce onay: "Elle yazdıklarının üzerine yazılsın mı?" [Hayır] [Evet].
+- **Gizlilik:** radyo; varsayılan `Gizli` (kilit ikonu). Diğerleri seçilince satır altında turuncu 12 px "Bu seçimle video yüklendiğinde başkaları görebilir." Seçim `gizlilik_ayarla(id, deger, kullanici_secti=True)`.
+- `[Kuyruğa ekle]` yalnız kuyruğa koyar ("Kuyruğa eklendi. Yüklemek için 'Yükle'ye bas." toast). Düzenleyici hiçbir yerde "Yayınla" demez.
+- Servis: `kimlik.istemci_gizli_kaydet / baglan_arka_planda / baglan_isi / durum / baglantiyi_kes`, `panel.ozet/kanal_ozeti/son_videolar/performans_48s/kota_durumu`, `kuyruk.*`, `yukleme.yukle_baslat/yukle_durdur/dogrula`, `kucuk_resim.adaylar/kullanici_dosyasi`, `oneri.taslak_uret/denetle_taslak/kanal_linkleri`, `sinirlar.metinler`, `guvenlik.kontrol`. `panel.anlik_tik` ve `kuyruk.zamanlayici_baslat` arayüz açılışında bir kez bağlanır (60 sn / 20 sn).
+
+### v3.4 Geçmiş yayınlar (F1: `arayuz/ekranlar/gecmis.py`, `gecmis_aralik.py`)
+**Amaç:** Yayıncıların eski yayınlarını görmek, istediğini indirmek, boştayken kendiliğinden taranmasını yönetmek.
+```
+XS 800x600
++--------------------------------------------------------------+
+| Geçmiş yayınlar     Yayıncı [Burak Oyunda v]     [Yenile]    |
+| (o) Boşta tarama: Açık · canlı yayın var, beklemede  [Kapat] |
+|     Bugün tarama 120 MB / 3 GB  ▓░░░░                        |
+| [kare] Başlık…  12 Kas · 3 sa 12 dk  [Taranmadı]            |
+|        [Tamamını indir] [Aralık seç…]                        |
+| [kare] Başlık…  10 Kas · 1 sa 05 dk  [Tarandı ✓ 3 an]       |
+| İNDİRMELER (1)  Burak 01a1f05a… %42 · 2 dk kaldı  [Durdur]   |
+| > CANLI KAYIT (isteğe bağlı)                                 |
++--------------------------------------------------------------+
+L 1920x1080: sol 2/3 VOD listesi (kart ızgarası 2 sütun), sağ 1/3 üstte Boşta tarama kartı, altta İndirme kuyruğu, altta Canlı kayıt
+```
+- **Yayıncı seçici:** `Segmented` çipler (≤6 yayıncı; fazlası açılır liste). Canlıysa adın yanında yeşil nokta.
+- **VOD satırı:** küçük resim 160x90, başlık (2 satır), tarih (`12 Kas 2026`), süre (`3 sa 12 dk`), izlenme, rozet: `Taranmadı` (gri), `Taranıyor` (mavi), `Tarandı · 3 an` (yeşil ✓; tıklayınca Olaylar o yayıncı/VOD'a süzülür), `İndirildi` . Canlı VOD (devam eden yayın) `Canlı` rozeti ve indir düğmesi yerine "Yayın sürüyor; bitince indirilebilir."
+- **`[Tamamını indir]`:** uyarı çubuğu (dokunmadan önce satır içi): "Tahmini boyut ~4,2 GB. İnternetin yavaş, bu uzun sürebilir." onay `Onay` (>1 GB'de). **`[Aralık seç…]`** `AralikDiyalogu` (720 px): üstte VOD küçük resmi, `ZamanCubugu(tutamaclar=2)`, altında iki saat girişi `Başlangıç [0:49:15]` `Bitiş [0:49:45]` (`H:MM:SS`, çubukla senkron), "Seçilen: 30 sn · tahmini 38 MB" ; en az 5 sn uyarısı "En az 5 saniye seçmelisin." [Vazgeç] [Kuyruğa ekle].
+- **İndirme kuyruğu:** `KuyrukSatiri`; durumlar Kuyrukta · İniyor · Hazır · Hata · İptal; `neden` metinleri: `kesit_oncelik` "Önce kesitler iniyor, sıranı bekliyor"; `engel_bekle` "Kick bir süre yavaşlamamızı istedi; 30 dk sonra denenecek"; `saatlik` "Saatlik sınıra ulaşıldı"; `engel3` "Üst üste engel geldi, indirmeler durdu. [Devam ettir]". Hazır: `[Klasörü aç]`.
+- **Boşta tarama kartı:** `Anahtar` "Boşta tarama" (açık/kapalı) + durum cümlesi `tarama_durum()`'dan: `kapali` "Kapalı. Açarsan hiçbir yayıncı canlı değilken eski yayınları kendiliğinden tarar." · `bosta` "Açık · yayıncı yok, birazdan başlar" · `taraniyor` "Taranıyor: <yayıncı> · <VOD başlığı> · parça 3/12 (ses)" · `duraklatildi_canli` "Canlı yayın var, beklemede. Yayın bitince devam eder." · `limit` "Günlük tarama sınırına ulaştı. Yarın devam eder. [Sınırı değiştir]" · `bekliyor_engel` "Kick engeli nedeniyle bekliyor." · `duraklatildi` "Elle durduruldu. [Devam]". İlerleme çubuğu. Altında sayaç `Bugün tarama 120 MB / 3 GB` (`veri.tarama_mb / sinir_mb`; sınır 0 ise "sınırsız"). `[Şimdi tara]` (`tarama_simdi`, canlı yayıncı varken devre dışı: "Canlı yayın varken taranmaz").
+- **Canlı kayıt (katlanır, varsayılan KAPALI, uyarı sabit):** `SinirKutusu` turuncu: "Canlı kayıt açıkken yayın baştan sona bilgisayara kaydedilir. Bu çok veri ve disk kullanır (1080p'de saatte yaklaşık 3-4 GB). Varsayılan kapalıdır." Her yayıncı için satır: ad · `Anahtar` · durum rozeti (`Kaydediyor 1 sa 04 dk · 2,3 GB`, `Yeniden bağlanıyor…`, `Bitti`, `Disk dolmak üzere, durdu`). Kalite seçici `En yüksek · 1080p · 720p · 480p · 360p` ("İnternetin yavaşsa 720p öner"). `kurtarildi` durumunda toast + satır: "Yarım kalan kayıt kurtarıldı (4 parça birleştirildi). [Klasörü aç]". Açma onayı: "<Yayıncı> yayına başlayınca kayıt kendiliğinden başlayacak. Açılsın mı?" [Vazgeç] [Aç].
+- **Durumlar:** liste yükleniyor `Iskelet` 4 satır ("Yayınlar Kick'ten alınıyor…"); hata/ağ yok → `HataPaneli` "Yayın listesi alınamadı" + neden + önbellek varsa "Son kaydedilen liste (1 saat öncesi) gösteriliyor." + `[Tekrar dene]`; yayıncının eski yayını yok → `BosDurum` "Bu yayıncının Kick'te saklanan eski yayını yok." (yeni yayıncı ekle düğmesi gerekmez); taklit → taklit bandı.
+- Servis: `gecmis.api.liste_getir(yayinci, taze)`, `indir_ekle/indir_iptal/indir_liste/indir_sirayi_surdur`, `tarama_durum/bosta_baslat/bosta_durdur/bosta_ayar/tarama_simdi/veri_bugun`, `kayit_ayar/kayit_baslat/kayit_durdur/kayit_durum/kurtar`. Liste çağrıları iş parçacığında.
+
+### v3.5 İlk açılış sihirbazı (F1: `arayuz/ekranlar/sihirbaz.py`)
+**Amaç:** İlk açılışta (anahtar yoksa ya da `ilk_kurulum.tamam` false) kullanıcıyı 6 adımda çalışır duruma getirir. QWizard tarzı; 720x520 sabit pencere (800x600'de sığar), sol 200 px adım listesi (✓ biten, ● geçerli), sağ içerik, altta `[Geri]` `[Atla]` `[İleri]`. Her adım atlanabilir ve sonradan Ayarlar'dan açılır; yalnız "Kick anahtarları" çalışması için gereklidir (atlanırsa dinleyici başlamaz ve bu anlatılır).
+```
++-----------------+------------------------------------------+
+| 1 Hoş geldin    |  Kick anahtarların                       |
+| 2 Kick ●        |  Client ID  [____________________]       |
+| 3 Bağlantı      |  Client Secret [__________] [göz]        |
+| 4 YouTube       |  [Nereden alırım?]                       |
+| 5 Modeller      |  [.env dosyasından al]                   |
+| 6 Bitti         |  Anahtarlar bilgisayarının anahtar       |
+|                 |  deposuna kaydedilir, dosyaya yazılmaz.  |
++-----------------+------------------------------------------+
+|                         [Geri]   [İleri]                    |
++-------------------------------------------------------------+
+```
+1. **Hoş geldin:** "Olay Anı'na hoş geldin" / "Yayıncılarının chat'ini dinler, heyecanlı anları bulur ve kesitlerini hazırlar. Son seçimi her zaman sen yaparsın; hiçbir şey kendiliğinden yüklenmez." Üç ikonlu satır: Dinler · Bulur · Hazırlar. `[Başla]`.
+2. **Kick anahtarları:** alanlar Client ID, Client Secret (gizli, göz ikonu). `[Nereden alırım?]` (kick.com geliştirici sayfası + 3 satır yardım). `[.env dosyasından al]` (varsa bulur: "Proje klasöründe .env bulundu. Anahtarlar alınsın mı?" [Hayır] [Evet, al]; başarı "2 anahtar alındı ✓. .env dosyan silinmedi."). Kaydedince doğrulama: `Doğrulanıyor…` → "Anahtarlar çalışıyor ✓" / hata "Kick bu anahtarı kabul etmedi. Kopyalarken boşluk kalmış olabilir. [Tekrar dene]". Not 12 px: "Anahtarlar işletim sisteminin güvenli anahtar deposuna (keyring) kaydedilir."
+3. **Bağlantı:** metin "Kick'in chat mesajlarını sana ulaştırması için internette bir adres gerekir." Seçim kartları: **ngrok (önerilen, adres hiç değişmez)** — alan "ngrok anahtarı (isteğe bağlı)", `[Nereden alırım?]`, `[Atla — Cloudflare yedeğini kullan]`; **Cloudflare (yedek)** — "Adres her açılışta değişebilir; değişirse panele yeniden girmen gerekir." Seçilince "Tünel açılıyor…" sonra adım içinde: "Kick panelindeki Webhook adresine şunu yaz:" `KopyalaAlani(https://…ngrok-free.dev/kick/webhook)` + `[Kopyala]` + `[Kick panelini aç]`; onay `Anahtar`/düğme `[Yazdım, devam et]`. Hata "Adres açılamadı: <neden>. [Tekrar dene] [Cloudflare yedeğini kullan]".
+4. **YouTube (isteğe bağlı):** "YouTube kanalına bağlanırsan kanal bilgilerini görür, hazırladığın videoları kendin seçerek yükleyebilirsin. Bağlamasan da program tam çalışır." `[Google dosyasını seç]` → `[YouTube'u bağla]` (v3.3 ile aynı) ; `[Atla]` (vurgulu). Not: "Hiçbir şey kendiliğinden yüklenmez."
+5. **Modeller:** üç satır `Anahtar` + boyut: "Konuşma tanıma (Whisper) · ~1,6 GB", "Yapay zekâ yorumcusu (Gemma) · ~2,5 GB", "Görüntü anlama · ~0,85 GB"; toplam "Toplam ~5 GB. İnternetin yavaşsa gece indirmek isteyebilirsin." `[Şimdi indir]` (ilerleme çubuğu, `[Duraklat]`) · `[Sonra indir]` (varsayılan; "Modeller olmadan puanlama yalnız ses ve chat sinyaliyle yapılır."). Boyutlar `modeller.durum()`'dan okunur; metindeki sayılar örnektir, koddan gelen değer yazılır.
+6. **Bitti:** "Hazırsın" + özet satırları ✓/○ (Kick anahtarları ✓, Bağlantı ✓ ngrok sabit, YouTube ○ sonra, Modeller ○ sonra) ve `[Dinlemeyi Başlat]` (birincil) `[Ana Ekrana git]`.
+- Durumlar: ağ yok → her adımda "İnternet bağlantısı yok. Bağlantıyı kontrol edip tekrar dene." + `[Tekrar dene]` + `[Atla]`; sihirbaz yarıda kapatılırsa bir sonraki açılışta kaldığı adımdan sürer ("Kurulumu tamamlamak ister misin?" [Sonra] [Devam]). Taklit modda adımlar sahte yanıt verir, üstte taklit bandı.
+- Servis: `sistem.gizli_kaydet`, `python -m olayani.sistem --gizli-tasi` (.env içe aktar), `tunel_saglayici.ngrok_anahtari_kaydet/ngrok_indir/sec`, `servis.baglanti_durumu()` (adres, sağlayıcı, sabit), `kimlik.*`, `modeller.durum()/indir`.
+
+### v3.6 Ayarlar v3 (F2: `arayuz/ekranlar/ayarlar.py` + `ayarlar_v3.py`)
+Mevcut bölümler korunur (Yayıncılar, Tespit, Görseller, Bildirimler, Klasörler, Başlangıç, Kesit, Önizleme). Soldaki bölüm listesi XS'de üstte açılır listeye döner. Eklenenler:
+- **Bağlantı:** satırlar (salt okunur, `AyarSatiri`): Sağlayıcı "ngrok (sabit adres)" / "Cloudflare (değişken adres)"; Webhook adresi `KopyalaAlani`; Adres durumu `Rozet` "Sabit, değişmez" / "Her açılışta değişebilir"; Proxy "Otomatik: doğrudan bağlantı" / "Otomatik: proxy 10.x.x.x:1080 algılandı" (`ag.py` seçimi) + `[Yeniden algıla]`; Kick aboneliği "Aktif · 4 yayıncı" / "Eksik: 1 yayıncı, yenileniyor" (`abonelik.durum_oku`); ngrok anahtarı `[Gir / Değiştir]` (alan + "Anahtar güvenli depoya kaydedilir"); `[Bağlantıyı test et]` (tünel + Kick; sonuç "Mesajlar geliyor ✓"). **Chat boşlukları** listesi (`bosluk.oku`): satır "Elraenn · 21:14–21:19 · tünel değişti · ~5 dk" (en çok 20, "Daha fazlası ▾"), üstünde açıklama "Bağlantı kesildiğinde o aralıkta gelen mesajlar kaydedilemeyebilir. Bu aralıklar olay bulmada dikkate alınır." Boşsa `BosDurum` "Hiç chat boşluğu yok. Bağlantı kesilirse burada görürsün." (ikon `check-circle-2`).
+- **YouTube:** `Anahtar` "Yeni yüklemeler Gizli başlasın" (KİLİTLİ açık, devre dışı, ipucu "Güvenlik için değiştirilemez; her videoda tek tek seçebilirsin"); Teşekkür şablonları (çok satırlı liste, `[Ekle]` `[Sil]`, her biri düzenlenir, alt not "Program her videoda farklı olanı seçer; yapay zekâ kapalıysa bu şablonlar kullanılır. 'Resmi', 'onaylı', 'iş birliği' gibi ifadeler engellenir."); Açıklama sonu metni (kanalın hayran/kesit kanalı olduğu cümlesi, düzenlenebilir ama boş bırakılırsa uyarı); Yayıncı linkleri tablosu (yayıncı · Kick (otomatik) · Instagram · X · YouTube · `[Kaydet]`); bağlantı durumu + `[Bağlantıyı kes]`.
+- **Geçmiş:** Günlük tarama sınırı (sayı girişi MB/GB, 0 = sınırsız, varsayılan 3 GB; "Aşılırsa tarama o gün durur"); Boşta tarama `Anahtar`; Taranacak gün sayısı (varsayılan 3); Saatte en çok indirme (20); Her yayıncıda en iyi kaç an (5-10).
+- **Kayıt:** Canlı kayıt kalitesi (`En yüksek · 1080p · 720p · 480p · 360p`), Disk boş yeri uyarı eşiği (5 GB, salt gösterilir), Yayıncı başına anahtarlar (Geçmiş ekranındakiyle aynı bileşen; tek kaynak `kayit_ayar`).
+- **Oto edit:** `Anahtar` "Her kesit için otomatik hazırla" (varsayılan KAPALI; açıklama "Açarsan kesit inince arka planda düşük öncelikle edit de hazırlanır. Bilgisayarı yavaşlatabilir."); varsayılan seçenekler (Altyazı, Yakınlaştırma, Boşlukları kes, Chat yorumları, hepsi açık); "Kanca süresi" 1-2 sn.
+- **Modeller:** durum listesi (Whisper, Gemma, Görüntü): ✓ yüklü / `[İndir]`, boyut, `[Sil]` (onay). 
+- **Hakkında** (v3.7) son bölüm.
+- Her bölüm başlığı altında 1 cümle açıklama; kaydet düğmesi yok, değişiklik anında kaydedilir (toast "Kaydedildi ✓"); hatalı değer satır altında bordo 12 px cümle. Yükleniyor/hata/boş: §9 kuralları + yukarıdaki boş metinler.
+
+### v3.7 Hakkında (F2: `arayuz/ekranlar/hakkinda.py`)
+```
++------------------------------------------------------+
+| [simge 64]  Olay Anı                       v0.1.0   |
+| Yayıncıların en heyecanlı anlarını bulur, kesit ve   |
+| rapor hazırlar. Son seçim her zaman senin.           |
+| Lisans: MIT   [Lisans metnini aç]                    |
+| (heart) TEŞEKKÜRLER                                  |
+| cumakaya0000 — "kick" projesi (Apache-2.0) kayıt     |
+| motoru ve YouTube yükleyici mantığına ilham verdi.   |
+|   [github.com/cumakaya0000/kick'i aç]                |
+| ÜÇÜNCÜ TARAF LİSANSLAR   [THIRD_PARTY_NOTICES.md'yi aç]|
+| Sorun bildirmek için:  [Kayıt dosyalarını klasörde aç]|
++------------------------------------------------------+
+```
+Tek sütun, en çok 640 px, ortalı; 800x600'de kaydırmasız sığar. Düğmeler dosyayı varsayılan uygulamayla açar (`sistem.ac`); dosya bulunamazsa toast "Lisans dosyası bulunamadı. Programı yeniden kurmayı dene." Bağlantı tarayıcıda açılır (ağ yoksa tarayıcının hatası). Apache-2.0 atıf cümlesi değiştirilmez: "Bu program, Apache-2.0 lisanslı `cumakaya0000/kick` projesinden uyarlanan mantık içerir."
+
+### v3.8 Üst çubuk ve uyarı bandı v3 (F1: üst çubuk; bant F2, sahibi aynı: F2'nin `UyariBandi`)
+- **Bağlantı çipi** (Tünel çipinin yerine): `● Bağlantı · ngrok (sabit)` yeşil nokta; `◐ Bağlantı · Cloudflare (değişken)` turuncu; `◔ Bağlantı · açılıyor…` mavi; `✕ Bağlantı · kapalı` bordo. Açılır panel: sağlayıcı, adres `KopyalaAlani`, "Adres: sabit/değişken", son sağlık testi, abonelik durumu ("Kick aboneliği: aktif"), [Bağlantıyı test et], [Ayarlar → Bağlantı]. XS'de yalnız nokta + `Bağlantı`.
+- **Kırmızı bant (kapatılamaz, §3.3 stili):** yalnız adres değişip Kick paneline girilmemişse: "Bağlantı adresi değişti. Kick geliştirici panelinde Webhook adresini şuna güncelle:" + `KopyalaAlani(<adres>)` + `[Kopyala]` `[Kick panelini aç]` `[Güncelledim]`. Başlık metni kısaca "panelde güncelle: <adres>" (ElideMiddle). ngrok sabit adreste çıkmaz. Adres düzelmeden "Güncelledim" tıklanırsa test eder; olmazsa "Henüz mesaj gelmiyor. Adresi doğru yazdığından emin ol." 
+- **Veri çipi (§17.4 yerine):** `Bugün önizleme 36 MB · tarama 120 MB` tek çip; XS'de `36 / 120 MB`, ipucu iki değer ve sınırlar ("Önizleme sınırı: yok · Tarama sınırı: 3 GB"). Sınıra yaklaşınca (≥%80) turuncu, dolunca bordo: "Tarama sınırı doldu". Tıklanınca Ayarlar → Önizleme/Geçmiş.
+- Çip sırası: Dinleyici · Bağlantı · Kick · Kesit · Veri · İstatistik · Zil. L'de hepsi; XS'de en sağdan `ellipsis` menüsüne girer (Veri, İstatistik, Kick önce).
+
+### v3.9 Dosya bölüşümü (çakışmasız; iki frontend paralel)
+| Ajan | Yalnız bu dosyaları yazar |
+|---|---|
+| **frontend-1** | `arayuz/pencere.py` (ana pencere, menü 5 öğe, `gezin`, sekme ekleme — **yalnız frontend-1**), `arayuz/ekranlar/ana_ekran.py`, `yayinci_detay.py`, `gecmis.py`, `gecmis_aralik.py`, `sihirbaz.py`, `arayuz/ortak/v3_bilesenler.py` (PuanRozeti, ZamanCubugu, KuyrukSatiri, SinirKutusu, SahteVeriBandi, HesapYokKarti), üst çubuk (`pencere.py` içinde / `ortak/ustcubuk.py`), `arayuz/depo_gecmis.py` (Geçmiş + sihirbaz servis çağrıları), `arayuz/ortak/tema.py`, `bicim.py` |
+| **frontend-2** | `ekranlar/olaylar.py`, `olay_detay.py`, `olay_detay_v3.py`, `oto_edit_bolumu.py`, `yuz_kutusu_diyalogu.py`, `youtube.py`, `youtube_kuyruk.py`, `youtube_duzenleyici.py`, `ayarlar.py`, `ayarlar_v3.py`, `hakkinda.py`, `bant.py` (uyarı bandı v3), `bildirim.py`, `arayuz/depo_f2.py`, `arayuz/depo_youtube.py` |
+- **Ortak bileşen sırası:** F1 ilk işi `v3_bilesenler.py`'yi yazıp commit etmek (F2 dosya hazır olana dek kendi ekran dosyasında geçici yerel sınıf kullanır, F1 commit edince silip içe aktarır). F2'nin `Onay`, `BosDurum`, `Iskelet`, `HataPaneli`, `KopyalaAlani`, `Anahtar`, `Toast` bileşenleri F2'nindir; F1 bunları yalnız içe aktarır (değiştirmez). `tema.py` değişikliği isteği F1'e gider.
+- **Sekme ekleme:** YouTube sekmesinin ve Hakkında bağlantısının `pencere.py`'ye kaydı F1 yapar: `ekranlar.youtube.YouTubeEkrani` ve `ekranlar.hakkinda.HakkindaEkrani` sınıf adlarına göre tembel içe aktarır (dosya yoksa "Bu ekran hazırlanıyor" `BosDurum`). F2 sınıf adlarını bu belgedeki adlarla verir. F1'in v3.8 üst çubuğu F2'nin `UyariBandi` sınıfını kullanır.
+- **Test:** testci-2 `tests/test_arayuz_v3_*.py` (offscreen, taklit modlar, 800x600 + 1920x1080 ekran görüntüleri `docs/denetim/`); gerçek `output/` kopyalanmaz.
+- **Kabul:** her ekran 800x600 ve 1920x1080'de kesilmeden açılır, "Veri yok" yazısı hiçbir yerde geçmez (`grep -ri "veri yok" arayuz/` boş), taklit/hesapsız/hatalı/yükleniyor durumları denetçi tarafından ekran görüntüsüyle onaylanır.

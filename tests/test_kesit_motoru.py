@@ -206,6 +206,19 @@ def test_playlist_pdt_yoksa_onceki_bitis(ks):
     assert segs[1].bas == segs[0].bit and segs[1].bit == segs[1].bas + 3
 
 
+def test_playlist_vod_reklami_atlanir(ks):
+    """2026-12: Kick VOD listesinin başına/ortasına sunucu taraflı reklam (uzantısız /v1/segment/...) koyuyor; süre ve zaman kaymamalı."""
+    r = "../../../../segment/a837d8e4b9178bea1b3911d9b2fe01ff7553ef20/production-kick-vod/bae92975-949d-4c89-bf6d-070d3fcbba44/4/"
+    rek = "#EXT-X-DISCONTINUITY\n" + "".join(f"#EXTINF:2.0,\n{r}{i}\n" for i in range(3)) + "#EXT-X-DISCONTINUITY\n"
+    url = "https://stream.kick.com/v1/manifest/a837/production-kick-vod/x/4.m3u8"
+    metin = ("#EXTM3U\n" + rek + "#EXT-X-PROGRAM-DATE-TIME:" + BAS + "\n#EXTINF:2.0,\nhttps://stream.kick.com/a/160p30/0.ts\n" + rek
+             + "#EXTINF:2.0,\nhttps://stream.kick.com/a/160p30/1.ts\n#EXT-X-ENDLIST")
+    segs, bitti = ks.kaynak.playlist_oku(Oturum([Yanit(200, metin)]), url)
+    t0 = ks.ortak.iso_unix(BAS)
+    assert bitti and [s.url.rsplit("/", 1)[1] for s in segs] == ["0.ts", "1.ts"]
+    assert (segs[0].bas, segs[1].bas, segs[1].bit) == (t0, t0 + 2, t0 + 4)
+
+
 def test_playlist_gecersiz(ks):
     with pytest.raises(ks.kaynak.Gecici):
         ks.kaynak.playlist_oku(Oturum([Yanit(200, "<html>")]), URL)
@@ -503,7 +516,7 @@ def _sahte_kaynak(mt, monkeypatch, hata):
 
 
 def test_iki_basarisizlik_alt_kalite_ve_isaret(mt, monkeypatch):
-    cagri = _sahte_kaynak(mt, monkeypatch, mt.ks.kaynak.Gecici("ag koptu"))
+    cagri = _sahte_kaynak(mt, monkeypatch, mt.ks.kaynak.Gecici("bozuk", "dosya_bozuk"))
     mo = mt.Motor()
     j = mo.ekle(mt.olay())
     kl = mt.ks.ortak.olay_klasoru(j["tarih"], j["no"])
@@ -512,7 +525,7 @@ def test_iki_basarisizlik_alt_kalite_ve_isaret(mt, monkeypatch):
         mo.calistir(j)
     assert [c.kademe for c in cagri] == [0, 0, 1]
     d = json.loads((kl / "kesit_durumu.json").read_text())
-    assert d["alt_kalite"] is True and d["deneme"] == 3 and d["durum"] == "kuyrukta" and d["hata_kodu"] == "ag"
+    assert d["alt_kalite"] is True and d["deneme"] == 3 and d["durum"] == "kuyrukta" and d["hata_kodu"] == "dosya_bozuk"
 
 
 def test_bes_basarisizlik_basarisiz_bildirim(mt, monkeypatch):
@@ -559,7 +572,7 @@ def test_canli_yayinda_vod_yok_basarisiz_sayilir(mt, monkeypatch):
     mo = mt.Motor()
     j = mo.ekle(mt.olay())
     mo.calistir(j)
-    assert j["deneme"] == 1
+    assert j["deneme"] == 0 and j in mo.isler and 200 < j["sonraki"] - time.time() <= 245     # hak yakılmaz, 4 dk'da bir beklenir
 
 
 # ---- doğrulama başarısız → yeniden indir; zincir

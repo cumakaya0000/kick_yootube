@@ -13,6 +13,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+from .. import saglam
 from ..kick_api import KOK
 from ..tespit import sure_yaz
 from . import bekliyor, gorsel, grup, hassas, pdf, veri
@@ -35,7 +36,7 @@ def _simdi():
 
 
 def _atomik_yaz(yol, yazici):
-    gecici = yol.with_name(yol.name + ".tmp")
+    gecici = saglam.gecici_ad(yol)
     yazici(gecici)
     os.replace(gecici, yol)
 
@@ -85,7 +86,7 @@ def _yorumlari_uret(klasor, gruplar, durum):
     kayitlar, yollar = [], []
     for i, (g, m) in enumerate(secim, 1):
         goster = grup.nick_maskele(m["nick"]) if maske else m["nick"]
-        im = gorsel.render(m, goster)
+        im = gorsel.render(dict(m, icerik=grup.mesaj_maskele(m["icerik"], maske)), goster)
         yol = ydir / f"{i:02d}.png"
         im.save(yol)
         yollar.append(yol)

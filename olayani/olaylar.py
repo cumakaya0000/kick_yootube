@@ -8,14 +8,17 @@ Etiketler: data/etiketler.jsonl (her satır bir etiket; aynı olaya sonra verile
 """
 import json
 import os
+import re
+import time
 from datetime import datetime
+from pathlib import Path
 
+from . import saglam
 from .kick_api import KOK
 from .tespit import kick_saati
 
 CIKTI = KOK / "output"
 ETIKETLER = KOK / "data" / "etiketler.jsonl"
-SILINENLER = KOK / "data" / "silinen_olaylar.jsonl"
 
 
 def olay_id(c):
@@ -36,14 +39,28 @@ def _sira_yaz(gun, sira):
     (CIKTI / gun / "sira.json").write_text(json.dumps(sira, ensure_ascii=False, indent=1))
 
 
-def silindi_mi(c, tolerans=0):
-    """Kullanıcının sildiği olayı yeniden keşfedip klasörünü oluşturmamak için kontrol et."""
+def guncel_klasor(klasor):
+    """Olay klasörü puan/saat değişince yeniden adlandırılmış olabilir: aynı gün + numara + yayıncının meta.json'lu klasörü (en yenisi).
+    Bulunamazsa verilen yol döner. Salt okur."""
+    k = Path(klasor)
+    if (k / "meta.json").exists():
+        return k
+    m = re.match(r"(\d{3}_.+)_\d\d-\d\d-\d\d_puan\d+$", k.name)
+    ad = [p for p in k.parent.glob(f"{m[1]}_*_puan*") if (p / "meta.json").exists()] if m else []
+    return max(ad, key=lambda p: (p / "meta.json").stat().st_mtime) if ad else k
+
+
+def _mesgul(k):
+    """Klasöre şu an başka süreç/iş parçacığı yazıyor mu (kesit iniyor, rapor/medya üretiliyor)? Meşgulken yeniden adlandırılmaz."""
+    if (k / ".kesit_gecici").exists():
+        return True
     try:
-        kayitlar = [json.loads(s) for s in SILINENLER.read_text(encoding="utf-8").splitlines() if s.strip()]
+        d = json.loads((k / "uretim_kanca.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return any(x.get("yayinci") == c.get("yayinci") and abs(float(x.get("an", 0)) - float(c.get("an", 0))) <= tolerans
-               for x in kayitlar)
+    return isinstance(d, dict) and any(isinstance(a, dict) and a.get("durum") in ("calisiyor", "bekliyor") and
+                                       time.time() - max(a.get("baslangic") or 0, (k / "uretim_kanca.json").stat().st_mtime) < 1800
+                                       for a in d.values())
 
 
 def numara_ver(c, tolerans):
@@ -62,8 +79,12 @@ def numara_ver(c, tolerans):
     _sira_yaz(gun, sira)
     yeni = CIKTI / gun / klasor_adi(no, c)
     eskiler = [p for p in (CIKTI / gun).glob(f"{no:03d}_*") if p.is_dir() and p != yeni]
-    if eskiler and not yeni.exists():
-        eskiler[0].rename(yeni)  # puan/saat değişti: içindekilerle birlikte yeniden adlandır
+    eskiler.sort(key=lambda p: (p / "meta.json").stat().st_mtime if (p / "meta.json").exists() else 0, reverse=True)
+    if eskiler and not (yeni / "meta.json").exists():
+        if _mesgul(eskiler[0]) or (yeni.exists() and (eskiler[0] / "meta.json").exists()):
+            return gun, no, eskiler[0]      # ad sonra güncellenir; gerçek puan meta.json'da
+        if not yeni.exists():
+            eskiler[0].rename(yeni)  # puan/saat değişti: içindekilerle birlikte yeniden adlandır
     yeni.mkdir(parents=True, exist_ok=True)
     return gun, no, yeni
 
@@ -71,7 +92,7 @@ def numara_ver(c, tolerans):
 def etiketleri_oku():
     if not ETIKETLER.exists():
         return []
-    return [json.loads(s) for s in ETIKETLER.read_text(encoding="utf-8").splitlines() if s.strip()]
+    return saglam.jsonl_oku(ETIKETLER)
 
 
 def etiket_bul(c, tolerans, etiketler=None):
@@ -92,11 +113,11 @@ def etiket_yaz(c, etiket, sebep=""):
         "sebep": sebep,
         # İleride filtreyi öğrenmek için olayın o anki özellikleri
         "ozellikler": {k: c.get(k) for k in ("tur", "guc", "z", "normal", "tepe_hiz", "pencere_mesaj",
-                                             "etkilesim_puani", "katilimci_sayisi", "tepki_orani",
                                              "klip_sayisi", "en_cok", "vod_sn")},
     }
     ETIKETLER.parent.mkdir(parents=True, exist_ok=True)
     with open(ETIKETLER, "a", encoding="utf-8") as f:
+        saglam.satir_sonu_duzelt(f)
         f.write(json.dumps(kayit, ensure_ascii=False) + "\n")
     return kayit
 
@@ -111,9 +132,6 @@ def meta_yaz(klasor, gun, no, c, etiket):
         "normal_hiz_msj_sn": round(c["normal"], 3) if c.get("normal") else None,
         "tepe_hiz_msj_sn": round(c["tepe_hiz"], 2),
         "pencere_mesaj_sayisi": c["pencere_mesaj"],
-        "etkilesim_puani": c.get("etkilesim_puani", 0.0),
-        "katilimci_sayisi": c.get("katilimci_sayisi", 0),
-        "tepki_orani": c.get("tepki_orani", 0.0),
         "en_cok_yazilanlar": [{"mesaj": m, "adet": n} for m, n in c["en_cok"]],
         "klip_linki_sayisi": c["klip_sayisi"], "klip_linkleri": c["klip_linkleri"],
         "yayin_baslangic": c["yayin_baslangic"], "vod_sn": round(c["vod_sn"], 1) if c["vod_sn"] is not None else None,
@@ -126,15 +144,22 @@ def meta_yaz(klasor, gun, no, c, etiket):
             meta = {**{k: v for k, v in eski.items() if k not in meta}, **meta}
     except (OSError, ValueError):
         pass
-    gecici = yol.with_name(f"meta.json.{os.getpid()}.tmp")
+    gecici = saglam.gecici_ad(yol)
     gecici.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(gecici, yol)
 
 
 def bilinen_mi(c, tolerans):
     """Bu sıçrama daha önce numaralandırılmış mı (sira.json'da aynı yayıncı, tolerans içinde)?"""
-    if silindi_mi(c, tolerans):
-        return True
     gun = kick_saati(c["an"]).strftime("%Y-%m-%d")
     return any(o["yayinci"] == c["yayinci"] and abs(o["an"] - c["an"]) <= tolerans
                for o in _sira_oku(gun)["olaylar"])
+
+
+def bilinen_klasor(c, tolerans):
+    """Tolerans içindeki numaralı olayın klasörü (Path) ya da None. Salt okur: numara/ad/an DEĞİŞTİRMEZ."""
+    gun = kick_saati(c["an"]).strftime("%Y-%m-%d")
+    for o in _sira_oku(gun)["olaylar"]:
+        if o["yayinci"] == c["yayinci"] and abs(o["an"] - c["an"]) <= tolerans:
+            return next((p for p in sorted((CIKTI / gun).glob(f"{o['no']:03d}_{c['yayinci']}_*")) if p.is_dir()), None)
+    return None

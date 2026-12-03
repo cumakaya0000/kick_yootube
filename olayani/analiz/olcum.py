@@ -1,5 +1,5 @@
-"""Altın örnek ölçümü: Whisper ve LLM tek tek (aynı anda iki model yok), nice/ionice altında.
-Kullanım:  ionice -c3 nice -n19 .venv/bin/python -m olayani.analiz.olcum [whisper|llm|hepsi]"""
+"""Altın örnek ölçümü: Whisper ve LLM tek tek (aynı anda iki model yok), düşük öncelikte.
+Kullanım:  python -m olayani.analiz.olcum [whisper|llm|hepsi]"""
 import json
 import subprocess
 import sys

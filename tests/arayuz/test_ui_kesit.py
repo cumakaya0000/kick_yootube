@@ -14,8 +14,14 @@ def _metinler(w):
 
 # ---------------------------------------------------------------- Ayarlar -> Kesit
 @pytest.fixture
-def kesit_ayar(pencere_yap, f2, modal_sahte, qtbot, monkeypatch):
+def kesit_ayar(gercek_kok, pencere_yap, f2, modal_sahte, qtbot, monkeypatch):
     modal_sahte.kur()
+    # Geçici kökteki config kopyası kullanıcının elle ayarladığı değerleri taşıyabilir (ör. 24 sn pay): testler KARARLI varsayılanları bekler
+    import re
+    cfg = gercek_kok.root / "config.yaml"; t = cfg.read_text(encoding="utf-8")
+    for ad, v in (("on_pay_sn", 25), ("son_pay_sn", 5), ("min_sure_sn", 20), ("max_sure_sn", 45), ("genis_on_sn", 60), ("genis_son_sn", 30), ("isaret_esigi", 20)):
+        t = re.sub(rf"(?m)^(\s+{ad}:)\s*\S+", rf"\g<1> {v}", t)
+    cfg.write_text(t, encoding="utf-8")
     from arayuz import kesit_depo as KD
     veri = {"on": {"isaret_sayisi": 12, "esik": 20, "onerilen_sn": None, "medyan_fark_sn": None}}
     monkeypatch.setattr(KD, "onerilen_on_pay", lambda y: dict(veri["on"]))

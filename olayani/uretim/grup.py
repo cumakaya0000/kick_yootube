@@ -90,8 +90,20 @@ def gruplari_kur(mesajlar):
     return cikti
 
 
+ETIKET_RE = re.compile(r"@\w")
+
+
+def mesaj_maskele(icerik, maske=True):
+    """Mesaj içindeki @nick'leri maskeler (maske=True: @k***23); False: olduğu gibi."""
+    if not maske:
+        return icerik
+    return re.sub(r"@(\w+)", lambda m: "@" + nick_maskele(m.group(1)), icerik)
+
+
 def uygun_mu(m):
-    return (not m.get("isaret") and 0 < len(m["icerik"].strip()) <= 120 and m["nick"] != "?")
+    """Yorum görseline seçilebilir mi: hassas işaretsiz, kısa, nick'i küfürsüz ve mesajda @etiket yok (PDF'te işaretli kalabilir)."""
+    return (not m.get("isaret") and 0 < len(m["icerik"].strip()) <= 120 and m["nick"] != "?"
+            and not ETIKET_RE.search(m["icerik"]) and not hassas.kufur_mu(m["nick"]))
 
 
 def yorum_sec(gruplar, adet_min=7, adet_max=8, rng=None, havuz_boyut=15):

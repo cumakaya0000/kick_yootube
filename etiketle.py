@@ -1,9 +1,9 @@
 """Sıçramaya etiket ver: gerçek / sahte + sebep. data/etiketler.jsonl'e eklenir, meta.json güncellenir.
 
 Kullanım:
-  .venv/bin/python etiketle.py 001 gercek
-  .venv/bin/python etiketle.py 002 sahte "yayına giriş/selamlaşma"
-  .venv/bin/python etiketle.py 003 sahte "raid" --tarih 2026-11-23     (tarih boşsa bugün, Kick saatine göre)
+  python etiketle.py 001 gercek
+  python etiketle.py 002 sahte "yayına giriş/selamlaşma"
+  python etiketle.py 003 sahte "raid" --tarih 2026-11-23     (tarih boşsa bugün, Kick saatine göre)
 """
 import argparse
 import json

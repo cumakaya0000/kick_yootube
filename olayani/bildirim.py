@@ -1,10 +1,9 @@
-"""Masaüstü bildirimi (notify-send). Hata olursa sessizce geçer."""
-import subprocess
+"""Masaüstü bildirimi: platform katmanını kullanır (Linux/Windows tepsi balonu). Hata olursa sessizce geçer."""
+from . import sistem as _platform
 
 
 def bildir(baslik, metin="", acil=False):
     try:
-        subprocess.run(["notify-send", "-a", "Olay Anı", "-u", "critical" if acil else "normal",
-                        "--", baslik, metin], timeout=5, check=False)
+        return _platform.bildir(baslik, metin, acil)
     except Exception:
-        pass
+        return False

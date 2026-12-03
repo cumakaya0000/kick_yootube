@@ -7,8 +7,6 @@ Cloudflare tüneli silmişse yeni adres alınır (kullanıcı Kick ayarına yeni
 """
 import json
 import os
-import shutil
-import signal
 import logging
 import subprocess
 import sys
@@ -18,6 +16,7 @@ from pathlib import Path
 import requests
 
 from . import ag as _ag
+from . import sistem
 from .kick_api import KOD, KOK, ayar_oku
 
 log = logging.getLogger("tunel")
@@ -28,90 +27,19 @@ KAYIT = DURUM / "tunel.json"            # geçici tünelin kimliği → yeniden 
 PID_DOSYASI = DURUM / "tunel_pid.json"
 
 
-def _cloudflared_komutu():
-    """PATH'teki cloudflared veya projeyle birlikte gelen Windows binary'si."""
-    bulunan = shutil.which("cloudflared")
-    if bulunan:
-        return bulunan
-    yerel = KOK / "paket" / "cloudflared.exe"
-    if os.name == "nt" and yerel.is_file():
-        return str(yerel)
-    return "cloudflared"
-
-
 def gizli_yaz(yol, metin):
     fd = os.open(yol, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(metin)
 
 
-def _pid_kaydi():
-    """tunel_pid.json'u çöz. Yeni biçim {"owner": pid, "pids": [...]}, eski biçim [pid, ...].
-    Dönüş: (owner ya da None, [pid, ...])."""
-    try:
-        veri = json.loads(PID_DOSYASI.read_text() or "null")
-    except (OSError, ValueError):
-        return None, []
-    if isinstance(veri, dict):
-        ham = veri.get("pids") or []
-        sahip = veri.get("owner")
-    elif isinstance(veri, list):
-        ham, sahip = veri, None
-    else:
-        return None, []
-    pids = []
-    for p in ham:
-        try:
-            pids.append(int(p))
-        except (TypeError, ValueError):
-            pass
-    try:
-        sahip = int(sahip) if sahip is not None else None
-    except (TypeError, ValueError):
-        sahip = None
-    return sahip, pids
-
-
-def _surec_yasiyor(pid):
-    """pid gerçekten tünel süreci mi (PID yeniden kullanılmış olabilir)?"""
-    if not pid:
-        return False
-    if os.name == "nt":
-        try:
-            import psutil
-            p = psutil.Process(int(pid))
-            if not p.is_running() or p.status() == psutil.STATUS_ZOMBIE:
-                return False
-            komut = " ".join(p.cmdline()).lower()
-            return any(a in komut for a in ("cloudflared", "olayani.tunel_aktarici", "olayani.tunel_servisi"))
-        except Exception:
-            return False
-    return Path(f"/proc/{pid}").exists()
-
-
 def _surec_bekle(pid, sn=5):
-    if os.name == "nt":
-        try:
-            import psutil
-            p = psutil.Process(int(pid))
-            p.wait(timeout=sn)
-            return
-        except Exception:
-            try:
-                import psutil
-                psutil.Process(int(pid)).kill()
-            except Exception:
-                pass
-            return
     bitis = time.time() + sn
     while time.time() < bitis:
-        if not Path(f"/proc/{pid}").exists():
+        if not sistem.surec_canli_mi(pid):
             return
         time.sleep(0.2)
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except OSError:
-        pass
+    sistem.surec_sonlandir(pid, zorla=True)
 
 
 class Tunel:
@@ -127,6 +55,9 @@ class Tunel:
         # True: sağlık testi alıcıdan "ok" bekler (dinleyici açıkken). False (tünel tutucu): Cloudflare'in 502 dönmesi
         # (tünel ayakta, 8787'de alıcı yok) de sağlıklı sayılır.
         self.alici_gerekli = True
+        self.aktarici_port = AKTARICI_PORT
+        self.baslangic_proxy = None       # tünelin açıldığı andaki proxy (None = doğrudan)
+        self._eski_grup = []
 
     @property
     def proxy(self):
@@ -146,7 +77,7 @@ class Tunel:
         """Tünel adresine dışarıdan (proxy → Cloudflare → tünel → bizim alıcı) GET at, 'ok' bekle."""
         for i in range(deneme):
             try:
-                r = self._oturum().get(self.adres + yol, timeout=15)
+                r = self._oturum().get(self.adres + yol, timeout=20)
                 if r.status_code == 200 and r.text == "ok":
                     return True
                 if not self.alici_gerekli and r.status_code in (502, 503, 504):
@@ -154,74 +85,49 @@ class Tunel:
             except requests.RequestException:
                 pass
             if i < deneme - 1:
-                time.sleep(3)
+                time.sleep(5)
         return False
 
     def _eski_surecleri_oldur(self):
-        """Önceki (çökmüş) çalıştırmadan kalan cloudflared/aktarıcı süreçlerini kapat.
-
-        Koruma: PID dosyasındaki süreçler BAŞKA canlı bir tutucuya aitse dokunma. Aksi hâlde ikinci bir
-        `Tunel.ac()` çağrısı (ör. arayüzden 'tüneli yeniden aç') servisin cloudflared'ını öldürüp
-        aç/kapa döngüsüne yol açıyordu."""
+        """Önceki (çökmüş) çalıştırmadan kalan cloudflared/aktarıcı süreçlerini kapat."""
         if not PID_DOSYASI.exists():
             return
-        sahip, pids = _pid_kaydi()
-        if sahip and sahip != os.getpid() and _surec_yasiyor(sahip):
-            log.info("tünel süreçleri başka bir tutucu (pid %s) tarafından yönetiliyor; dokunulmadı", sahip)
-            return
-        for pid in pids:
-            if os.name == "nt":
-                try:
-                    import psutil
-                    p = psutil.Process(int(pid))
-                    komut = " ".join(p.cmdline()).lower()
-                    if "cloudflared" in komut or "olayani.tunel_aktarici" in komut:
-                        log.info("eski süreç kapatılıyor: %s", pid)
-                        p.terminate()
-                        _surec_bekle(pid)
-                except Exception:
-                    pass
-                continue
-            try:
-                komut = Path(f"/proc/{pid}/cmdline").read_bytes()
-            except OSError:
-                continue
-            if b"cloudflared" in komut or b"tunel_aktarici" in komut:
+        for pid in json.loads(PID_DOSYASI.read_text() or "[]"):
+            komut = " ".join(sistem.surec_komut(pid))
+            if "cloudflared" in komut or "tunel_aktarici" in komut:
                 log.info("eski süreç kapatılıyor: %s", pid)
-                try:
-                    os.kill(pid, signal.SIGTERM)
-                except OSError:
+                if not sistem.surec_sonlandir(pid):
                     continue
                 _surec_bekle(pid)
         PID_DOSYASI.unlink(missing_ok=True)
 
-    def _calistir(self, sonuc, bekle):
+    def _calistir(self, sonuc, bekle, aktarici_port=AKTARICI_PORT):
         kimlik = DURUM / "tunel_kimlik.json"
         gizli_yaz(kimlik, json.dumps({"AccountTag": sonuc["account_tag"],
                                       "TunnelSecret": sonuc["secret"], "TunnelID": sonuc["id"]}))
-        komut = [_cloudflared_komutu(), "tunnel", "--no-autoupdate", "--protocol", "http2",
-                 "--credentials-file", str(kimlik), "--url", f"http://127.0.0.1:{self.yerel_port}"]
+        komut = [sistem.arac_bul("cloudflared") or "cloudflared", "tunnel", "--no-autoupdate", "--protocol", "http2",
+                 "--credentials-file", str(kimlik), "--url", f"http://localhost:{self.yerel_port}"]
         if self.proxy:
             ph, pp = _ag.host_port(self.proxy)
             self.surecler.append(subprocess.Popen(
-                [sys.executable, "-m", "olayani.tunel_aktarici", str(AKTARICI_PORT), ph, str(pp), KENAR],
+                [sys.executable, "-m", "olayani.tunel_aktarici", str(aktarici_port), ph, str(pp), KENAR],
                 cwd=KOD, stdout=subprocess.DEVNULL, stderr=self._aktarici_log))
             time.sleep(1)
-            komut += ["--edge", f"127.0.0.1:{AKTARICI_PORT}"]
+            komut += ["--edge", f"127.0.0.1:{aktarici_port}"]
+            self.aktarici_port = aktarici_port
         komut += ["run", sonuc["id"]]
         lf = open(self.log_dosyasi, "a")
         lf.write(f"\n===== {time.strftime('%F %T')} başlatılıyor =====\n")
         lf.flush()
         self.surecler.append(subprocess.Popen(komut, stdout=lf, stderr=subprocess.STDOUT))
         lf.close()  # Popen kendi kopyasını tutar
-        PID_DOSYASI.write_text(json.dumps({"owner": os.getpid(), "pids": [p.pid for p in self.surecler]}))
+        PID_DOSYASI.write_text(json.dumps([p.pid for p in self.surecler] + [p.pid for p in getattr(self, "_eski_grup", [])]))
         bas_boyut = self.log_dosyasi.stat().st_size
         bitis = time.time() + bekle
         while time.time() < bitis:
             with open(self.log_dosyasi, errors="ignore") as f:
                 f.seek(bas_boyut)
-                icerik = f.read()
-                if "Registered tunnel connection" in icerik or "Connection established" in icerik:
+                if "Registered tunnel connection" in f.read():
                     return True
             if self.surecler[-1].poll() is not None:
                 break
@@ -237,29 +143,66 @@ class Tunel:
         self._eski_surecleri_oldur()
         self._loglari_dondur()
         if KAYIT.exists():
-            try:
-                sonuc = json.loads(KAYIT.read_text())
-                self.adres = f"https://{sonuc['hostname']}"
-                # Adres değişmesin diye kayıtlı tüneli 3 kez dene
-                for deneme in (1, 2, 3):
-                    if self._calistir(sonuc, bekle) and self.saglikli(deneme=6):
-                        log.info("tünel aynı adresle açıldı: %s", self.adres)
-                        return self.adres, False
-                    self.kapat()
-                    log.warning("kayıtlı tünel açılamadı (deneme %d/3)", deneme)
-                    if deneme < 3:
-                        time.sleep(10)
-                log.warning("kayıtlı tünel artık çalışmıyor, yeni adres alınacak")
-            except Exception as e:
-                log.warning("kayıtlı tünel dosyası okunamadı: %s", e)
+            sonuc = json.loads(KAYIT.read_text())
+            self.adres = f"https://{sonuc['hostname']}"
+            # 6) adres değişmesin diye kayıtlı tüneli 2 kez dene (geçici proxy aksaklığı olabilir)
+            for deneme in (1, 2):
+                if self._calistir(sonuc, bekle) and self.saglikli(deneme=6):
+                    self.baslangic_proxy = self.proxy
+                    log.info("tünel aynı adresle açıldı: %s", self.adres)
+                    return self.adres, False
+                self.kapat()
+                log.warning("kayıtlı tünel açılamadı (deneme %d/2)", deneme)
+                if deneme == 1:
+                    time.sleep(15)
+            log.warning("kayıtlı tünel artık çalışmıyor, yeni adres alınacak")
         sonuc = self._gecici_tunel_al()
         gizli_yaz(KAYIT, json.dumps(sonuc))
         self.adres = f"https://{sonuc['hostname']}"
         if self._calistir(sonuc, bekle):
+            self.baslangic_proxy = self.proxy
             log.info("YENİ tünel hazır: %s", self.adres)
             return self.adres, True
         self.kapat()
         raise RuntimeError(f"tünel açılamadı, ayrıntı: {self.log_dosyasi}")
+
+    def proxy_degisimi_gerekli(self, yeni_proxy):
+        """Aktarıcı proxy→proxy değişimini kendisi izler (her bağlantıda güncel proxy). Yeniden başlatma yalnız
+        doğrudan ↔ proxy geçişinde gerekir (aktarıcı yok/var)."""
+        return (yeni_proxy is None) != (self.baslangic_proxy is None)
+
+    def yeniden_proxy(self, bekle=60):
+        """KESİNTİSİZ geçiş: aynı kayıtlı tünel kimliğiyle ikinci bir cloudflared (+ aktarıcı, yan port) başlatılır; YENİ
+        'Registered tunnel connection' verip adres sağlıklı olunca ESKİ kapatılır. Yeni açılamazsa eski AYAKTA KALIR.
+        Dönüş True/False."""
+        if not KAYIT.exists() or not self.surecler:
+            return False
+        sonuc = json.loads(KAYIT.read_text())
+        eski = list(self.surecler)
+        eski_port = self.aktarici_port
+        yeni_port = AKTARICI_PORT + 1 if eski_port == AKTARICI_PORT else AKTARICI_PORT
+        self._eski_grup = eski
+        self.surecler = []
+        ok = self._calistir(sonuc, bekle, yeni_port) and self.saglikli(deneme=6)
+        if ok:
+            for p in reversed(eski):
+                p.terminate()
+            for p in eski:
+                try:
+                    p.wait(10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+            self._eski_grup = []
+            self.baslangic_proxy = self.proxy
+            PID_DOSYASI.write_text(json.dumps([p.pid for p in self.surecler]))
+            log.info("tünel yeni proxy ile kesintisiz yeniden başlatıldı (%s)", self.adres)
+            return True
+        for p in reversed(self.surecler):          # yeni grup başarısız → kapat, eskiyi geri koy
+            p.terminate()
+        self.surecler, self._eski_grup, self.aktarici_port = eski, [], eski_port
+        PID_DOSYASI.write_text(json.dumps([p.pid for p in self.surecler]))
+        log.warning("yeni proxy ile tünel açılamadı; eski tünel bırakıldı")
+        return False
 
     def _loglari_dondur(self, sinir=5_000_000):
         for dosya in (self.log_dosyasi, self.log_dosyasi.with_name("aktarici.log")):

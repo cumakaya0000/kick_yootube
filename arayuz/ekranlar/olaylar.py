@@ -6,17 +6,16 @@ import time
 import shiboken6
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QScrollArea, QSizePolicy, QStackedWidget,
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from arayuz import depo_f2 as D
 from arayuz import kesit_depo as KD
-from olayani import youtube as YT
 from arayuz.ortak import kesit as K
 from arayuz.ortak import bicim as B
 from arayuz.ortak.ikon import piksel
 from arayuz.ortak import tema as T
-from arayuz.ortak.bilesenler2 import (BosDurum, Cip, Dugme, HataPaneli, KisaEtiket, IskeletListe, Onay, SebepDiyalogu, dugme_kilitle, etiket)
+from arayuz.ortak.bilesenler2 import (BosDurum, Cip, Dugme, HataPaneli, KisaEtiket, IskeletListe, SebepDiyalogu, dugme_kilitle, etiket)
 from arayuz.ortak.olay_bilesenleri import (KESIT_ADLARI, FiltreCubugu, FiltreDurumu, MiniHiz, OlayKarti, OlayTablosu, TabloBasligi, filtrele,
                                            olay_no, tarih_gunleri)
 
@@ -45,6 +44,7 @@ class OlaylarSayfasi(QWidget):
         self.tum: list = []                 # tarih filtresine giren bütün olaylar
         self.gorunen: list = []
         self.dosyalar: dict = {}
+        self.degerler: dict = {}            # v3: olay_id -> video değeri (servis.olaylari_puana_gore)
         self.arama_kumesi: set | None = None
         self.mevcut_gunler: list[str] = []
         self.bugun = D.sv.bugun()
@@ -66,12 +66,14 @@ class OlaylarSayfasi(QWidget):
         kok = QVBoxLayout(self)
         kok.setContentsMargins(24, 24, 24, 24)
         kok.setSpacing(16)
+        self.sekme_cubugu = self._sekme_cubugu()
+        kok.addWidget(self.sekme_cubugu)
         self.filtre = FiltreCubugu()
         kok.addWidget(self.filtre)
         self.serit = QFrame()                  # motor kapalı / duraklı bilgi şeridi (§16.2)
-        self.serit.setFixedHeight(48)
+        self.serit.setFixedHeight(40)
         sh = QHBoxLayout(self.serit)
-        sh.setContentsMargins(16, 0, 8, 0)
+        sh.setContentsMargins(12, 0, 1, 0)
         sh.setSpacing(8)
         self.serit_ik = QLabel()
         self.serit_ik.setFixedSize(18, 18)
@@ -82,7 +84,7 @@ class OlaylarSayfasi(QWidget):
         self.serit_d.clicked.connect(self._serit_eylem)
         sh.addWidget(self.serit_d)
         self.serit.hide()
-        kok.addWidget(self.serit)
+        self._serit_yer.addWidget(self.serit)       # sekme satırındaki boş yerde durur: görünüp kaybolunca liste oynamaz
         self.yigin = QStackedWidget()
         kok.addWidget(self.yigin, 1)
 
@@ -221,7 +223,6 @@ class OlaylarSayfasi(QWidget):
         self.tablo.olayAcildi.connect(self._detay)
         self.tablo.etiketIstegi.connect(self._etiket_istegi)
         self.tablo.menuIstegi.connect(self._menu)
-        self.tablo.youtubeIstegi.connect(self._youtube_ac)
         self.tablo.kickIstegi.connect(self._kick)
         self.tablo.klasorIstegi.connect(self._klasor)
         # "yeni olay" çipi
@@ -293,6 +294,7 @@ class OlaylarSayfasi(QWidget):
             gunler_hepsi = D.gun_listesi()
             gunler = tarih_gunleri(d, D.sv.bugun(), gunler_hepsi)
             olaylar = D.olaylari_yukle(gunler)
+            degerler = D.degerleri_yukle(gunler)
             dosyalar, boyut = D.olay_ozet_dosyalar_toplu(olaylar)
             toplam = None
             if time.time() - self._boyut_t > 60:
@@ -300,7 +302,7 @@ class OlaylarSayfasi(QWidget):
                     toplam = D.sv.olay_toplam_boyut()
                 except Exception:       # noqa
                     toplam = None
-            return gunler_hepsi, olaylar, dosyalar, toplam
+            return gunler_hepsi, olaylar, dosyalar, toplam, degerler
 
         D.arka(is_, ok=self._geldi, hata=self._hata_geldi)
 
@@ -313,7 +315,7 @@ class OlaylarSayfasi(QWidget):
 
     def _geldi(self, sonuc):
         self._yukleniyor = False
-        gunler, olaylar, dosyalar, toplam = sonuc
+        gunler, olaylar, dosyalar, toplam, degerler = sonuc
         self._hata = None
         self.mevcut_gunler = gunler
         self.bugun = D.sv.bugun()
@@ -324,10 +326,11 @@ class OlaylarSayfasi(QWidget):
         yeni = [o for o in olaylar if o.olay_id not in eski_idler] if not self._ilk else []
         self._ilk = False
         imza = (tuple((o.olay_id, o.puan, o.etiket, o.sebep, o.kesit_var) for o in olaylar),
-                tuple(sorted((k, tuple(sorted(v.items()))) for k, v in dosyalar.items())), self.toplam_boyut)
+                tuple(sorted((k, tuple(sorted(v.items()))) for k, v in dosyalar.items())), self.toplam_boyut,
+                tuple(sorted(((k, v.get("video_puani"), v.get("gerekce")) for k, v in degerler.items()), key=lambda t: str(t[0]))))
         degisti = imza != self._imza
         self._imza = imza
-        self.tum, self.dosyalar = olaylar, dosyalar
+        self.tum, self.dosyalar, self.degerler = olaylar, dosyalar, degerler
         if self.kd is not None:
             self.kd.izle(olaylar)
         if degisti:
@@ -335,8 +338,10 @@ class OlaylarSayfasi(QWidget):
 
     def _uygula(self, yeni=()):
         d = self.filtre.durum()
-        self.gorunen = filtrele(self.tum, d, self.dosyalar, self.arama_kumesi, self._kesitler())
+        self.gorunen = filtrele(self.tum, d, self.dosyalar, self.arama_kumesi, self._kesitler(), self.degerler)
         kay = self.tablo.verticalScrollBar().value()
+        self.tablo.degerler = self.degerler
+        self._sekme_yaz()
         self.tablo.ata(self.gorunen, self.dosyalar)
         self.tablo.kesitleri_ata(self._kesitler(), self.kd.motor if self.kd else None)
         self.tablo.siralama = d.siralama
@@ -369,7 +374,13 @@ class OlaylarSayfasi(QWidget):
             self.yigin.setCurrentIndex(1 if self.gorunum == "tablo" else 2)
             return
         d = self.filtre.durum()
-        if d.arama and self.arama_kumesi is not None:
+        if d.sekme == "videoluk" and self.tum and not d.arama and not self.filtre.aktif_filtre_var():
+            gun = "Bugün" if d.tarih == "bugun" else "Bu aralıkta"
+            n_p = sum(1 for o in self.tum if (self.degerler.get(o.olay_id) or {}).get("video_puani") is None)
+            b = BosDurum("film", f"{gun} videoluk bir an çıkmadı.",
+                         f"{len(self.tum)} olayın hiçbiri silinmedi; 'Tümü'nde hepsi duruyor." + (f" {n_p} olay henüz puanlanmadı." if n_p else ""),
+                         ("Tümü'ne bak", lambda: self._sekme_sec("tumu")))
+        elif d.arama and self.arama_kumesi is not None:
             b = BosDurum("search", f"'{d.arama}' geçen olay bulunamadı.", "Başka bir kelime dene ya da tarih aralığını genişlet.",
                          ("Aramayı temizle", self.filtre.temizle_arama))
         elif self.tum or self.filtre.aktif_filtre_var():
@@ -408,6 +419,105 @@ class OlaylarSayfasi(QWidget):
             c.yazi.setText(metin.format(say[ad]))
             c.setVisible(say[ad] > 0)
         self.alt_tumu.setText(f"Tümü: {B.sayi(len(self.tum))} olay" if filtreli and len(self.tum) != n else "")
+
+    # ------------------------------------------------------------ v3: Videoluk / Tümü sekmeleri + puanlama
+    def _sekme_cubugu(self):
+        f = QWidget()
+        f.setMinimumHeight(44)
+        h = QHBoxLayout(f)
+        h.setContentsMargins(0, 2, 0, 2)
+        h.setSpacing(8)
+        self._sekme_d = {}
+        for kod, ad in (("videoluk", "Videoluk"), ("tumu", "Tümü")):
+            b = QPushButton(ad)
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(40)
+            b.setToolTip("Videoluk: puanı en az 50 olanlar. Hiçbir olay silinmez; 'Tümü'nde hepsi durur.")
+            b.setStyleSheet(f"QPushButton {{ border:1px solid {T.CIZGI}; border-radius:{T.R_DUGME}px; background:{T.KART}; color:{T.YAZI2}; font-weight:600; padding:0 18px; }}"
+                            f"QPushButton:hover {{ background:{T.HOVER}; color:{T.YAZI}; }}"
+                            f"QPushButton:checked {{ background:{T.SECILI_RGBA}; color:{T.YAZI}; border:1px solid {T.MARKA}; }}"
+                            f"QPushButton:focus {{ border:2px solid {T.SARI}; }}")
+            b.clicked.connect(lambda _=False, k=kod: self._sekme_sec(k))
+            h.addWidget(b)
+            self._sekme_d[kod] = b
+        yer = QWidget()
+        yer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._serit_yer = QHBoxLayout(yer)
+        self._serit_yer.setContentsMargins(8, 0, 8, 0)
+        h.addWidget(yer, 1)
+        self.puan_durum = QLabel("")
+        self.puan_durum.setStyleSheet(f"{T.tip_qss('kucuk')} color:{T.YAZI2}; background:transparent;")
+        self.puan_durum.hide()
+        h.addWidget(self.puan_durum)
+        self.b_puanla = Dugme("Hepsini puanla", "ikincil", "gauge", 40)
+        self.b_puanla.setToolTip("Puanlanmamış olayların video değerini hesaplar (düşük öncelik, bilgisayarı yormaz).")
+        self.b_puanla.clicked.connect(self._hepsini_puanla)
+        h.addWidget(dugme_kilitle(self.b_puanla))
+        self._puan_kuyruk: list[str] = []
+        self._puan_t = QTimer(self)
+        self._puan_t.setInterval(2000)
+        self._puan_t.timeout.connect(self._puan_yokla)
+        self._sekme_d["videoluk"].setChecked(True)
+        return f
+
+    def _sekme_sec(self, kod):
+        self.filtre.d.sekme = kod
+        for k, b in self._sekme_d.items():
+            b.setChecked(k == kod)
+        self.filtre._yenile()
+        self.filtre.degisti.emit()
+
+    def _sekme_yaz(self):
+        vl = sum(1 for o in self.tum if (self.degerler.get(o.olay_id) or {}).get("videoluk"))
+        self._sekme_d["videoluk"].setText(f"Videoluk ({vl})")
+        self._sekme_d["tumu"].setText(f"Tümü ({len(self.tum)})")
+        for k, b in self._sekme_d.items():
+            b.setChecked(k == self.filtre.d.sekme)
+        bos = sum(1 for o in self.tum if (self.degerler.get(o.olay_id) or {}).get("video_puani") is None)
+        calisiyor = bool(self._puan_kuyruk) or self._puan_t.isActive()
+        self.b_puanla.setVisible(bos > 0 or calisiyor)
+        self.b_puanla.setEnabled(bos > 0 and not calisiyor)
+
+    def _hepsini_puanla(self):
+        gunler = sorted({o.tarih for o in self.tum if (self.degerler.get(o.olay_id) or {}).get("video_puani") is None})
+        if not gunler:
+            return
+        self._puan_kuyruk = gunler
+        self._puan_baslat_siradaki()
+
+    def _puan_baslat_siradaki(self):
+        if not self._puan_kuyruk:
+            self._puan_t.stop()
+            self.puan_durum.hide()
+            self.yukle(sessiz=True)
+            return
+        gun = self._puan_kuyruk[0]
+        self.puan_durum.setText("Puanlanıyor…")
+        self.puan_durum.show()
+        self.b_puanla.setEnabled(False)
+
+        def hata(e):
+            self._puan_kuyruk = []
+            self._puan_t.stop()
+            self.puan_durum.hide()
+            self._toast("hata", "Puanlama başlatılamadı", D.hata_metni(e))
+            self._sekme_yaz()
+        D.arka(lambda: D.sv.video_degeri_hesapla(gun), ok=lambda _: self._puan_t.start(), hata=hata)
+
+    def _puan_yokla(self):
+        def ok(d):
+            d = d or {}
+            if d.get("durum") == "calisiyor":
+                self.puan_durum.setText(f"Puanlanıyor… {d.get('islenen', 0)}/{d.get('toplam', '?')}")
+                return
+            self._puan_t.stop()
+            if self._puan_kuyruk:
+                self._puan_kuyruk.pop(0)
+            if d.get("durum") == "hata" and d.get("hata"):
+                self._toast("uyari", "Puanlama yarım kaldı", str(d["hata"]))
+            self._puan_baslat_siradaki()
+        D.arka(D.sv.video_degeri_durumu, ok=ok, hata=lambda e: None)
 
     # ------------------------------------------------------------ filtre / sıralama / arama
     def _filtre_degisti(self):
@@ -508,10 +618,10 @@ class OlaylarSayfasi(QWidget):
         for i, o in enumerate(self.gorunen):
             k = OlayKarti(o)
             k.dosyalari_ata(self.dosyalar.get(o.olay_id, {}))
+            k.deger_ata(self.degerler.get(o.olay_id))
             k.olayAcildi.connect(self._detay)
             k.etiketIstegi.connect(self._etiket_istegi)
             k.menuIstegi.connect(self._menu)
-            k.youtubeIstegi.connect(self._youtube_ac)
             k.kickIstegi.connect(self._kick)
             k.klasorIstegi.connect(self._klasor)
             k.secimIstegi.connect(self._kesit_secim_istegi)
@@ -626,39 +736,7 @@ class OlaylarSayfasi(QWidget):
         m.addAction("Kick'te aç").triggered.connect(lambda: self._kick(o))
         m.addAction("Klasörü aç").triggered.connect(lambda: self._klasor(o))
         m.addAction("Dosyaları yeniden üret").triggered.connect(lambda: self._yeniden_uret(o))
-        m.addSeparator()
-        m.addAction("Olayı ve dosyalarını sil…").triggered.connect(lambda: self._olayi_sil(o))
         m.exec(pos)
-
-    def _youtube_ac(self, o):
-        if self.pencere is not None:
-            self.pencere.gezin("youtube", olay=o)
-
-    def _olayi_sil(self, o):
-        meta = YT.metadata_oku(o)
-        if meta.get("status") == "yukleniyor":
-            self._toast("bilgi", "YouTube yüklemesi sürüyor", "Silmeden önce yüklemenin bitmesini bekle.")
-            return
-        yuklu = meta.get("status") == "yuklendi" and bool(meta.get("video_id"))
-        kanal = " YouTube'a yüklenmiş videosu da kanalından kaldırılacak." if yuklu else ""
-        metin = (f"{olay_no(o)} · {o.yayinci} olayının kaydı, yerel video/kesit/kapak dosyaları ve diğer çıktıları kalıcı olarak silinecek."
-                 f"{kanal} Bu işlem geri alınamaz.")
-        if not Onay.sor(self, "Olay ve dosyaları silinsin mi?", metin, "Vazgeç", "Olayı sil", True):
-            return
-        def tamam(_):
-            self.tum = [x for x in self.tum if x.olay_id != o.olay_id]
-            self.dosyalar.pop(o.olay_id, None)
-            self.tablo.secimli.discard(o.olay_id)
-            self._imza = None
-            self._uygula()
-            if self.kd is not None:
-                self.kd.yenile()
-            if hasattr(self.depo, "olaylar_degisti"):
-                guncel = [x for x in self.depo.olaylar if x.olay_id != o.olay_id]
-                self.depo.olaylar = guncel; self.depo.olaylar_degisti.emit(guncel)
-            self._toast("basari", f"{olay_no(o)} ve yerel dosyaları silindi")
-        D.arka(YT.olayi_sil, o, ok=tamam,
-               hata=lambda e: self._toast("hata", "Olay silinemedi", D.hata_metni(e)))
 
     def _yeniden_uret(self, o):
         D.arka(D.olayi_yeniden_uret, o, ok=lambda _: self._toast("bilgi", f"{olay_no(o)} yeniden hazırlanıyor"),

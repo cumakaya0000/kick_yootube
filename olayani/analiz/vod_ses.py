@@ -54,3 +54,33 @@ def ses_indir(vod_url, bas_sn, bit_sn, hedef, iptal=lambda: False):
     sure = sec[-1].bit - sec[0].bas
     return {"bayt_indirilen": toplam, "sure": sure, "hedef": str(hedef), "kalite": kal[2], "segment": len(sec),
             "vod_ofset_bas": sec[0].bas - t0}
+
+
+def kare_indir(vod_url, sn_listesi, hedef_dizin, genislik=384):
+    """VOD başından verilen saniyelerdeki (en düşük kalite, 160p) kareleri hedef_dizin/vod_NN.jpg olarak yazar.
+    Yalnız ilgili segmentler inilir (segment başına ~300 KB). -> {'kareler': [(sn, yol)], 'bayt_indirilen'}"""
+    bilgi = vod_bilgi(vod_url)
+    kal = bilgi["formatlar"][-1]
+    sess = kaynak.oturum()
+    segs, _ = kaynak.playlist_oku(sess, kal[3], vod=True)
+    if not segs:
+        raise kaynak.VodYok("Playlist boş.")
+    t0, hiz, toplam, kareler = segs[0].bas, kaynak.Hiz(), 0, []
+    hedef_dizin = Path(hedef_dizin)
+    hedef_dizin.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="vodkare_", dir=hedef_dizin) as td:
+        td = Path(td)
+        for i, sn in enumerate(sn_listesi, 1):
+            sec = kaynak.secim(segs, t0 + sn, t0 + sn + 0.01)
+            if not sec:
+                continue
+            s = sec[0]
+            ts = td / f"{s.idx:06d}.ts"
+            if not ts.exists():
+                toplam += kaynak.segment_indir(sess, s, ts, 0, hiz, lambda: False)
+            yol = hedef_dizin / f"vod_{i:02d}.jpg"
+            r = arac.calistir(["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "1", "-ss", f"{max(0.0, sn - (s.bas - t0)):.2f}",
+                              "-i", str(ts), "-frames:v", "1", "-vf", f"scale={int(genislik)}:-2", "-q:v", "4", str(yol)], timeout=60, rss_mb=1500)
+            if r.returncode == 0 and yol.is_file():
+                kareler.append((float(sn), str(yol)))
+    return {"kareler": kareler, "bayt_indirilen": toplam}

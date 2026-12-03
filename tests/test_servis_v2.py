@@ -383,12 +383,22 @@ def test_veri_yoksa_doldur_cagrilmaz(doldur, kok):
 
 def test_doldur_hatasi_olayi_bozmaz(dinle_mod, kok, monkeypatch):
     mod, bildirimler = dinle_mod
-    monkeypatch.setattr(mod.uretim_k, "doldur_siraya_ekle", lambda k: (_ for _ in ()).throw(RuntimeError("patladı")))
-    sicrama_simdiye_gore(kok, 60)
-    d = mod.Dinleyici([YAYINCI], 0)
-    with pytest.raises(RuntimeError):                                           # dinle._tespit_thread bunu yakalar
-        d.canli_tespit()
-    assert list((kok.root / "output").glob("*/001_tstyay_*/meta.json"))          # olay yine de kaydedildi
+    cagrilar = []
+
+    def doldur(k):
+        cagrilar.append(str(k))
+        if "_tstyay_" in str(k):
+            raise RuntimeError("patladı")
+    monkeypatch.setattr(mod.uretim_k, "doldur_siraya_ekle", doldur)
+    from yardim import akis as _akis, chat_yaz as _chat_yaz
+    t0 = time.time() - 60 - 600
+    for slug in (YAYINCI, "tstdiger"):
+        _chat_yaz(kok.root, slug, _akis(t0, 600, 1) + _akis(t0 + 600, 10, 10) + _akis(t0 + 610, 50, 1))
+    d = mod.Dinleyici([YAYINCI, "tstdiger"], 0)
+    d.canli_tespit()                                 # A'nın hatası yakalanır, B'nin olayı yine bulunur
+    assert list((kok.root / "output").glob("*/*_tstyay_*/meta.json"))             # A'nın olayı da kaydedildi
+    assert list((kok.root / "output").glob("*/*_tstdiger_*/meta.json"))
+    assert any("_tstdiger_" in c for c in cagrilar)
 
 
 def _kanca(kok, klasor, modul, monkeypatch):

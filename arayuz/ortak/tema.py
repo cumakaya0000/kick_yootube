@@ -145,14 +145,15 @@ QPushButton:disabled {{ color:{YAZI3}; border-color:{CIZGI}; }}
 QPushButton[tur="birincil"] {{ background:{MARKA_DUGME}; border:1px solid {MARKA_DUGME}; color:#fff; }}
 QPushButton[tur="birincil"]:hover {{ background:{MARKA_HOVER}; border-color:{MARKA_HOVER}; }}
 QPushButton[tur="birincil"]:pressed {{ background:{MARKA_BASILI}; border-color:{MARKA_BASILI}; }}
+QPushButton[tur="birincil"]:disabled {{ background:{YUKSELTILMIS}; border:1px solid {CIZGI}; color:{YAZI3}; }}
 QPushButton[tur="ikincil"]:hover {{ border-color:{MARKA}; background:transparent; }}
 QPushButton[tur="hayalet"] {{ border:1px solid transparent; }}
 QPushButton[tur="hayalet"]:hover {{ background:{HOVER}; border-color:transparent; }}
 QPushButton[tur="tehlike"] {{ border:1px solid {HATA_CERCEVE}; color:{HATA_CERCEVE}; }}
 QPushButton[tur="tehlike"]:hover {{ background:{HATA_ZEMIN}; border-color:{HATA_CERCEVE}; }}
-QPushButton[boyut="40"] {{ min-height:40px; }}
-QPushButton[boyut="48"] {{ min-height:48px; font-size:15px; }}
-QPushButton[boyut="36"] {{ min-height:36px; }}
+QPushButton[boyut="40"] {{ min-height:38px; }}
+QPushButton[boyut="48"] {{ min-height:46px; font-size:15px; }}
+QPushButton[boyut="36"] {{ min-height:34px; }}   /* kenarlık 2 px: toplam = setFixedHeight; yoksa alt kenar kesilir */
 QPushButton[ikonlu="true"] {{ padding:0; min-width:36px; }}
 
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{ background:{YUKSELTILMIS}; border:1px solid {CIZGI_GUCLU};

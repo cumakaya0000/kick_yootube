@@ -29,6 +29,11 @@ def main():
         raise SystemExit(0)
     o.yaz(o.PID, {"pid": os.getpid(), "baslangic": time.time()})
     m = Motor()
+    try:                          # HEDEF B: indirme işçisi, boşta tarama, canlı kayıt izleyici (+ yarım kayıt kurtarma); hata motoru etkilemez
+        from .servis_ek import gecmis_servislerini_baslat
+        gecmis_servislerini_baslat()
+    except Exception:
+        logging.getLogger("kesit").exception("geçmiş yayın servisleri başlatılamadı")
     signal.signal(signal.SIGTERM, lambda *a: setattr(m, "iptal", True))
     signal.signal(signal.SIGINT, lambda *a: setattr(m, "iptal", True))
     try:

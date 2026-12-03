@@ -1,5 +1,6 @@
 """Ağ katmanı: VOD/canlı bulma (yt-dlp kütüphanesi), HLS playlist ayrıştırma, segment indirme (requests + proxy).
 Kibar kullanım: istekler arası >= ISTEK_ARASI_SN, 403/429/Cloudflare → Engel, yönlendirme izlenmez."""
+import json
 import os
 import re
 import shutil
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-from .. import ag
+from .. import ag, sistem
 from ..kick_api import KOD
 from . import ortak
 
@@ -23,6 +24,8 @@ PL_TIP = ("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegu
           "application/octet-stream", "binary/octet-stream")
 FORMAT_RE = re.compile(r"^[0-9a-zA-Z][0-9a-zA-Z_.-]{0,19}$")
 VOD_SEG_RE = re.compile(r"^\d{1,9}\.ts(\?.*)?$")
+# Kick VOD listelerine sunucu taraflı reklam ekliyor (2026-12): /v1/segment/<hash>/<yapı>/<uuid>/<kalite>/<no> — yayının parçası değil, atlanır
+REKLAM_SEG_RE = re.compile(r"^/v1/segment/[0-9a-f]{16,}/[^/]+/[0-9a-f-]{36}/\d{1,3}/\d{1,6}$")
 
 
 class Engel(Exception):
@@ -31,6 +34,10 @@ class Engel(Exception):
 
 class VodYok(Exception):
     """Bu zamanı kapsayan VOD bulunamadı."""
+
+
+class OlayOncesi(Exception):
+    """Olay, VOD başlamadan önce olmuş: video hiç yok, yeniden denemek anlamsız."""
 
 
 class Gecici(Exception):
@@ -180,11 +187,8 @@ def formatlar(url, kalite_ayar):
             ortak.cdn_ekle(u)       # Kick'in kendi çıkarımı; yalnız tek-dağıtım CloudFront adı eklenir
         if x.get("height") and "m3u8" in str(x.get("protocol")) and x.get("vcodec") != "none" and ortak.url_gecerli(u):
             f.append((int(x["height"]), float(x.get("fps") or 30), str(x.get("format_id") or f"{x['height']}p"), u))
-    tavan = {"1080": 1080, "720": 720, "480": 480}.get(kalite_ayar, 99999)
-    uygun = [x for x in f if x[0] <= tavan]
-    if tavan != 99999 and not uygun:
-        raise VodYok(f"Yayın {tavan}p veya daha düşük kalitede akış sunmuyor.")
-    f = sorted(uygun or f, key=lambda x: (x[0], x[1]), reverse=True)
+    tavan = {"1080": 1080, "720": 720}.get(kalite_ayar, 99999)
+    f = sorted([x for x in f if x[0] <= tavan] or f, key=lambda x: (x[0], x[1]), reverse=True)
     if not f:
         raise VodYok("Yayının video akışı bulunamadı.")
     return f
@@ -235,6 +239,9 @@ def playlist_oku(sess, url, vod=True):
             bitti = True
         elif s and not s.startswith("#") and sure is not None:
             u = urljoin(url, s)
+            if vod and REKLAM_SEG_RE.match(urlparse(u).path):
+                pdt = sure = None
+                continue
             # VOD'da segment ya "123.ts" (göreli) ya da tam adres (.../1080p60/123.ts) olabilir; son parça kontrol edilir
             if vod and not VOD_SEG_RE.match(urlparse(u).path.rsplit("/", 1)[-1]):
                 raise Gecici("Beklenmeyen segment adı.", "bilinmiyor")
@@ -327,20 +334,13 @@ def segment_indir(sess, seg, hedef, hiz_kbps, hiz, iptal):
 
 def _calistir(kmt, zaman):
     """subprocess.run benzeri; ama kendi süreç grubunda çalışır: zaman aşımında yt-dlp + altındaki ffmpeg birlikte öldürülür."""
-    import signal
     from ..oncelik import onek
     p = subprocess.Popen(onek() + list(kmt), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=ortak.temiz_ortam(),
-                         start_new_session=True)
+                         **sistem.yeni_oturum_ayari())
     try:
         out, err = p.communicate(timeout=zaman)
     except subprocess.TimeoutExpired:
-        try:
-            if os.name == "nt":
-                p.kill()
-            else:
-                os.killpg(p.pid, signal.SIGKILL)
-        except (OSError, AttributeError):
-            pass
+        sistem.surec_grubunu_sonlandir(p, zorla=True)
         p.communicate()
         raise
     return subprocess.CompletedProcess(kmt, p.returncode, out, err)
@@ -352,7 +352,7 @@ def ytdlp_bolum(vod_url, format_id, bas_ofs, bit_ofs, hedef_klasor):
         raise Gecici("Geçersiz VOD adresi/format.", "bilinmiyor")
     hedef_klasor = Path(hedef_klasor)
     hedef_klasor.mkdir(parents=True, exist_ok=True)
-    exe = KOD / ".venv" / "bin" / "yt-dlp"
+    exe = sistem.venv_arac("yt-dlp", KOD)
     kmt = [str(exe), "--no-warnings", "--no-playlist", "--proxy", proxy(), "-f", format_id, "--download-sections",
            f"*{max(0, int(bas_ofs))}-{int(bit_ofs) + 1}", "-o", str(hedef_klasor / "bolum.%(ext)s"), "--", vod_url]
     try:
@@ -371,11 +371,44 @@ def ytdlp_bolum(vod_url, format_id, bas_ofs, bit_ofs, hedef_klasor):
     return dosyalar[0]
 
 
+def ytdlp_ts(dosya, hedef):
+    """yt-dlp'nin indirdiği mp4/mkv'yi yeniden kodlamadan MPEG-TS'ye çevirir. -> (ts_yolu, onrulo_sn).
+    onrulo_sn: dosyanın ilk video paketinin, gösterim başlangıcından (yt-dlp -ss ile istenen an) kaç sn ÖNCE olduğu
+    (kopya kesimde anahtar kareye geri gidilir; mp4 düzenleme listesi bunu negatif ilk pts olarak saklar)."""
+    dosya, hedef = Path(dosya), Path(hedef)
+    try:
+        p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,start_time",
+                            "-show_entries", "packet=pts_time", "-read_intervals", "%+3", "-of", "json", str(dosya)],
+                           capture_output=True, text=True, timeout=120, env=ortak.temiz_ortam())
+        d = json.loads(p.stdout or "{}")
+        codec = ((d.get("streams") or [{}])[0].get("codec_name") or "").lower()
+        bas = float((d.get("streams") or [{}])[0].get("start_time") or 0)
+        pts = [float(x["pts_time"]) for x in d.get("packets") or [] if x.get("pts_time") not in (None, "N/A")]
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        raise Gecici(f"İndirilen bölüm okunamadı: {str(e)[:80]}", "dosya_bozuk")
+    bsf = {"h264": "h264_mp4toannexb", "hevc": "hevc_mp4toannexb"}.get(codec)
+    if not bsf:
+        raise Gecici(f"İndirilen bölümün video türü ({codec or 'yok'}) TS'ye çevrilemez; kesit alınamadı.", "dosya_bozuk")
+    if not pts:
+        raise Gecici("İndirilen bölümde video paketi yok.", "dosya_bozuk")
+    onrulo = max(0.0, bas - min(pts))
+    hedef.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", str(dosya), "-map", "0:v:0", "-map", "0:a:0?",
+                            "-c", "copy", "-bsf:v", bsf, "-f", "mpegts", str(hedef)],
+                           capture_output=True, text=True, timeout=600, env=ortak.temiz_ortam())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Gecici(f"TS çevirimi çalışmadı: {str(e)[:80]}", "dosya_bozuk")
+    if r.returncode != 0 or not hedef.is_file() or hedef.stat().st_size < 1000:
+        raise Gecici("İndirilen bölüm TS'ye çevrilemedi: " + (r.stderr or "").strip()[-100:], "dosya_bozuk")
+    return hedef, onrulo
+
+
 def klip_indir(slug, klip_id, hedef_ad_kok):
     """Kick klibini yt-dlp ile mp4 olarak indirir. Dönüş: yol. (Kick sayfa adresi sabit biçimde kurulur.)"""
     if not ortak.SLUG_RE.match(slug) or not ortak.KLIP_RE.match(klip_id):
         raise Gecici("Geçersiz klip adı.", "bilinmiyor")
-    exe = KOD / ".venv" / "bin" / "yt-dlp"
+    exe = sistem.venv_arac("yt-dlp", KOD)
     kmt = [str(exe), "--no-warnings", "--no-playlist", "--proxy", proxy(), "--merge-output-format", "mp4",
            "--remux-video", "mp4", "-o", f"{hedef_ad_kok}.%(ext)s", "--", f"https://kick.com/{slug}/clips/{klip_id}"]
     try:

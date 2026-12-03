@@ -21,8 +21,9 @@ from arayuz.ortak import kesit as K
 
 SATIR_IKI, SATIR_TEK = 84, 56
 PAD, ARA = 16, 8
-NO_W, SAAT_W, PUAN_W, VOD_W, DOS_W, ETIKET_W, EYLEM_W = 64, 88, 80, 80, 108, 150, 164
+NO_W, SAAT_W, PUAN_W, VOD_W, DOS_W, ETIKET_W, EYLEM_W = 64, 88, 80, 80, 108, 150, 124
 SEC_W, KESIT_W = 40, 168
+DEGER_W = 58                                  # v3: video değeri rozeti sütunu
 KLIP_W, PENCERE_W = 72, 112
 YAYINCI_MIN, ENCOK_MIN = 140, 200
 TEK_MIN, GENIS_MIN = 1440, 1660
@@ -143,8 +144,8 @@ class TabloBasligi(QWidget):
     def _basliklar(self):
         t = self.tablo
         k, mod = t.kolonlar(self.width() - self.sag_bosluk)
-        liste = [("sec", "", Qt.AlignLeft), ("no", "No", Qt.AlignLeft), ("kapak", "", Qt.AlignLeft), ("yayinci", "Yayıncı", Qt.AlignLeft),
-                 ("saat", "Saat", Qt.AlignLeft), ("puan", "Puan", Qt.AlignRight)]
+        liste = [("sec", "", Qt.AlignLeft), ("deger", "Puan", Qt.AlignLeft), ("no", "No", Qt.AlignLeft), ("kapak", "", Qt.AlignLeft), ("yayinci", "Yayıncı", Qt.AlignLeft),
+                 ("saat", "Saat", Qt.AlignLeft), ("puan", "Güç", Qt.AlignRight)]
         if "vod" in k:
             liste.append(("vod", "VOD", Qt.AlignLeft))
         if "encok" in k:
@@ -157,7 +158,7 @@ class TabloBasligi(QWidget):
         liste += [("etiket", "Etiket", Qt.AlignLeft)]
         return k, liste
 
-    _SIRALI = {"no": "no", "yayinci": "yayinci", "saat": "saat", "puan": "puan"}
+    _SIRALI = {"no": "no", "yayinci": "yayinci", "saat": "saat", "puan": "puan", "deger": "deger"}
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -171,14 +172,14 @@ class TabloBasligi(QWidget):
             if ad == "sec":
                 self.tablo.onay_ciz(p, QRectF(x, (self.height() - 20) / 2, 20, 20), self.tablo.secim_durumu(), self._hover == "sec")
                 continue
-            aktif = self._SIRALI.get(ad) and ((ad == "saat" and sira in ("yeni", "eski")) or
+            aktif = self._SIRALI.get(ad) and ((ad == "deger" and sira == "deger") or (ad == "saat" and sira in ("yeni", "eski")) or
                                               (ad == "puan" and sira in ("puan_cok", "puan_az")) or
                                               (ad == "yayinci" and sira == "yayinci"))
             p.setPen(QColor(T.YAZI if self._hover == ad else (T.SARI if aktif else T.YAZI3)))
             rr = QRect(int(x), 0, int(w) - (14 if ad == "puan" else 0), self.height())
             yazi = metin.upper()
             if aktif:
-                ok = "↓" if sira in ("yeni", "puan_cok") else ("↑" if sira in ("eski", "puan_az") else "A")
+                ok = "↓" if sira in ("yeni", "puan_cok", "deger") else ("↑" if sira in ("eski", "puan_az") else "A")
                 yazi += " " + ok
             fm = QFontMetrics(f)
             p.drawText(rr, Qt.AlignVCenter | hiza, fm.elidedText(yazi, Qt.ElideRight, int(w)))
@@ -213,7 +214,7 @@ class TabloBasligi(QWidget):
         if a in self._SIRALI:
             sira = self.tablo.siralama
             yeni = {"no": "eski" if sira == "yeni" else "yeni", "saat": "eski" if sira == "yeni" else "yeni",
-                    "puan": "puan_az" if sira == "puan_cok" else "puan_cok", "yayinci": "yayinci"}[a]
+                    "puan": "puan_az" if sira == "puan_cok" else "puan_cok", "yayinci": "yayinci", "deger": "deger"}[a]
             self.siralamaIstegi.emit(yeni)
 
 
@@ -222,7 +223,6 @@ class OlayTablosu(QAbstractScrollArea):
     olayAcildi = Signal(object)
     etiketIstegi = Signal(object, str)       # olay, "gercek"|"sahte"
     menuIstegi = Signal(object, QPoint)      # etiket rozeti / ⋯
-    youtubeIstegi = Signal(object)
     kickIstegi = Signal(object)
     klasorIstegi = Signal(object)
     siralamaDegisti = Signal(str)
@@ -240,6 +240,7 @@ class OlayTablosu(QAbstractScrollArea):
         self._son_sec = -1
         self._don = False
         self.dosyalar: dict = {}
+        self.degerler: dict = {}        # olay_id -> {video_puani, videoluk, gerekce, saniye, degerlendirildi}
         self.vurgu: dict = {}           # olay_id -> bitiş zamanı (3 sn sarı)
         self.siralama = "yeni"
         self.arama = ""
@@ -274,6 +275,10 @@ class OlayTablosu(QAbstractScrollArea):
             self.secimli &= ids
             self.secimDegisti.emit()
         self._aralik()
+        self.viewport().update()
+
+    def degerleri_ata(self, d: dict):
+        self.degerler = d or {}
         self.viewport().update()
 
     def dosyalari_ata(self, d):
@@ -395,11 +400,14 @@ class OlayTablosu(QAbstractScrollArea):
             sag -= PENCERE_W + ARA
             k["klip"] = (sag - KLIP_W, KLIP_W)
             sag -= KLIP_W + ARA
-        k["kesit"] = (sag - KESIT_W, KESIT_W)
-        sag -= KESIT_W + ARA
+        kesit_w = KESIT_W if tek else 140          # iki satırlı kipte (1280-1440) yer dar: kesit sütunu daralır, Güç sütunu Kesit'in üstüne binmez
+        k["kesit"] = (sag - kesit_w, kesit_w)
+        sag -= kesit_w + ARA
         x = PAD
         k["sec"] = (x, SEC_W)
         x += SEC_W + ARA
+        k["deger"] = (x, DEGER_W)
+        x += DEGER_W + ARA
         k["no"] = (x, NO_W)
         x += NO_W + ARA
         kw = 44 if tek else 52
@@ -409,7 +417,7 @@ class OlayTablosu(QAbstractScrollArea):
             bos = sag - x - (SAAT_W + PUAN_W + VOD_W + 3 * ARA) - ARA
             yay = YAYINCI_MIN + max(0, min(80, int((bos - YAYINCI_MIN - ENCOK_MIN) * 0.3)))
         else:
-            yay = max(96, sag - x - SAAT_W - PUAN_W - 2 * ARA)
+            yay = max(88, sag - x - SAAT_W - PUAN_W - 2 * ARA)
         k["yayinci"] = (x, yay)
         x += yay + ARA
         k["saat"] = (x, SAAT_W)
@@ -429,10 +437,9 @@ class OlayTablosu(QAbstractScrollArea):
         P = {}
         ey = y + (h - 36) / 2
         ex = k["eylem"][0]
-        P["youtube"] = (QRectF(ex, ey, 36, 36), "YouTube yükleme ayrıntılarını aç")
-        P["kick"] = (QRectF(ex + 40, ey, 36, 36), "Kick'te aç")
-        P["klasor"] = (QRectF(ex + 80, ey, 36, 36), "Klasörü aç")
-        P["daha"] = (QRectF(ex + 120, ey, 36, 36), "Diğer işlemler")
+        P["kick"] = (QRectF(ex, ey, 36, 36), "Kick'te aç")
+        P["klasor"] = (QRectF(ex + 40, ey, 36, 36), "Klasörü aç")
+        P["daha"] = (QRectF(ex + 80, ey, 36, 36), "Diğer işlemler")
         ex2, ew = k["etiket"]
         if o.etiket is None:
             P["gercek"] = (QRectF(ex2, y + (h - 32) / 2, 32, 32), "Gerçek olarak işaretle (G)")
@@ -448,6 +455,8 @@ class OlayTablosu(QAbstractScrollArea):
                 P[f"dosya{n}"] = (QRectF(dx + n * 24, y + (h - 20) / 2, 20, 20), ip)
         sx, _ = k["sec"]
         P["sec"] = (QRectF(sx, y + (h - 20) / 2, 20, 20), "Seç")
+        dx_, _ = k["deger"]
+        P["deger"] = (QRectF(dx_, (y + h / 2 - 14) if mod == "tek" else (y + 22), 28, 28), self._deger_ipucu(o))
         kx, kw_ = k["kapak"]
         kh = self.kapak_olcu(mod)
         P["kapak"] = (QRectF(kx + (kw_ - kh[0]) / 2, y + (h - kh[1]) / 2 if mod == "tek" else y + 4, kh[0], kh[1]), "")
@@ -506,6 +515,8 @@ class OlayTablosu(QAbstractScrollArea):
         # Seç (yalnız hover ya da herhangi bir seçim varken; işaretliyse hep)
         if secili_coklu or self.secimli or self._hover[0] == i:
             self.onay_ciz(p, parcalar["sec"][0], 1 if secili_coklu else 0, self._hover == (i, "sec"))
+        # Video değeri rozeti
+        self._deger_ciz(p, parcalar["deger"][0], self.degerler.get(o.olay_id))
         # No
         x, w = k["no"]
         p.setFont(T.tip("mono"))
@@ -520,8 +531,15 @@ class OlayTablosu(QAbstractScrollArea):
         p.setFont(T.tip("govde_k"))
         p.setPen(QColor(T.YAZI))
         fm = self._fm["govde_k"]
-        p.drawText(QRectF(x + 32, cy1 - 12, w - 32, 24), Qt.AlignVCenter | Qt.AlignLeft,
-                   fm.elidedText(ad, Qt.ElideRight, int(w - 32)))
+        gk = (self.degerler.get(o.olay_id) or {}).get("gerekce") if tek else ""
+        if gk:
+            p.drawText(QRectF(x + 32, y + 8, w - 32, 22), Qt.AlignVCenter | Qt.AlignLeft, fm.elidedText(ad, Qt.ElideRight, int(w - 32)))
+            p.setFont(T.tip("kucuk"))
+            p.setPen(QColor(T.YAZI2))
+            p.drawText(QRectF(x + 32, y + 29, w - 32, 18), Qt.AlignVCenter | Qt.AlignLeft, self._fm["kucuk"].elidedText(gk, Qt.ElideRight, int(w - 32)))
+        else:
+            p.drawText(QRectF(x + 32, cy1 - 12, w - 32, 24), Qt.AlignVCenter | Qt.AlignLeft,
+                       fm.elidedText(ad, Qt.ElideRight, int(w - 32)))
         # Saat
         x, w = k["saat"]
         p.setFont(T.tip("mono"))
@@ -590,7 +608,7 @@ class OlayTablosu(QAbstractScrollArea):
         # Etiket
         self._etiket_ciz(p, o, parcalar)
         # Eylemler
-        for ad_, ik in (("youtube", "youtube"), ("kick", "external-link"), ("klasor", "folder-open"), ("daha", "ellipsis")):
+        for ad_, ik in (("kick", "external-link"), ("klasor", "folder-open"), ("daha", "ellipsis")):
             rr = parcalar[ad_][0]
             sur = self._hover[0] == i and self._hover[1] == ad_
             if sur:
@@ -598,6 +616,36 @@ class OlayTablosu(QAbstractScrollArea):
                 p.setBrush(QColor(T.CIZGI))
                 p.drawRoundedRect(rr, T.R_DUGME, T.R_DUGME)
             p.drawPixmap(QPointF(rr.x() + 9, rr.y() + 9), piksel(ik, 18, T.YAZI if sur else T.YAZI2))
+
+    def _deger_ipucu(self, o):
+        d = self.degerler.get(o.olay_id)
+        if not d or d.get("video_puani") is None:
+            return "Puanlanmadı. Üstteki 'Hepsini puanla' ile video değeri hesaplanır."
+        m = f"Video değeri {int(round(d['video_puani']))}" + (" · Videoluk" if d.get("videoluk") else "")
+        if d.get("gerekce"):
+            m += "\n" + d["gerekce"]
+        if d.get("saniye") is not None:
+            m += f"\nKesitte {int(d['saniye']) // 60}:{int(d['saniye']) % 60:02d}"
+        return m
+
+    @staticmethod
+    def _deger_ciz(p, r: QRectF, d):
+        """28 px yuvarlak rozet: >=70 sarı dolgu, 50-69 sarı çerçeve, <50 gri çerçeve, puansız kesikli '…' (tasarım v3.0 PuanRozeti)."""
+        vp = (d or {}).get("video_puani")
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        if vp is None:
+            pen = QPen(QColor(T.CIZGI_GUCLU), 1.2, Qt.DashLine)
+            p.setPen(pen); p.setBrush(Qt.NoBrush); p.drawEllipse(r.adjusted(1, 1, -1, -1))
+            p.setPen(QColor(T.YAZI3)); p.setFont(T.font(12, 600)); p.drawText(r, Qt.AlignCenter, "…")
+        else:
+            if vp >= 70:
+                p.setPen(Qt.NoPen); p.setBrush(QColor(T.SARI)); p.drawEllipse(r.adjusted(1, 1, -1, -1)); yazi = T.YAZI_TERS
+            else:
+                renk = T.SARI if vp >= 50 else T.CIZGI_GUCLU
+                p.setPen(QPen(QColor(renk), 1.5)); p.setBrush(Qt.NoBrush); p.drawEllipse(r.adjusted(1, 1, -1, -1)); yazi = T.SARI if vp >= 50 else T.YAZI2
+            p.setPen(QColor(yazi)); p.setFont(T.font(12, 700)); p.drawText(r, Qt.AlignCenter, str(int(round(vp))))
+        p.restore()
 
     @staticmethod
     def _rgba(s):
@@ -821,7 +869,7 @@ class OlayTablosu(QAbstractScrollArea):
             return
         o = self.olaylar[i]
         mod = e.modifiers()
-        if ad == "sec" or (mod & (Qt.ControlModifier | Qt.ShiftModifier) and ad not in ("kesit_eylem", "gercek", "sahte", "rozet", "daha", "youtube", "kick", "klasor")):
+        if ad == "sec" or (mod & (Qt.ControlModifier | Qt.ShiftModifier) and ad not in ("kesit_eylem", "gercek", "sahte", "rozet", "daha", "kick", "klasor")):
             self.sec(i)
             self._sec_degistir(i, aralik=bool(mod & Qt.ShiftModifier) or False)
             return
@@ -833,8 +881,6 @@ class OlayTablosu(QAbstractScrollArea):
             self.menuIstegi.emit(o, e.globalPosition().toPoint())
         elif ad == "kick":
             self.kickIstegi.emit(o)
-        elif ad == "youtube":
-            self.youtubeIstegi.emit(o)
         elif ad == "klasor":
             self.klasorIstegi.emit(o)
         elif ad == "kesit_eylem":
@@ -963,7 +1009,6 @@ class OlayKarti(QFrame):
     olayAcildi = Signal(object)
     etiketIstegi = Signal(object, str)
     menuIstegi = Signal(object, QPoint)
-    youtubeIstegi = Signal(object)
     kickIstegi = Signal(object)
     klasorIstegi = Signal(object)
     secimIstegi = Signal(object, bool)
@@ -990,6 +1035,9 @@ class OlayKarti(QFrame):
         kol.setSpacing(2)
         satir = QHBoxLayout()
         satir.setSpacing(6)
+        from arayuz.ortak.v3_bilesenler import PuanRozeti
+        self.rozet = PuanRozeti(None, 28)
+        satir.addWidget(self.rozet)
         self.no_et = QLabel(olay_no(olay))
         self.no_et.setStyleSheet(f"{T.tip_qss('mono')} color:{T.YAZI2}; background:transparent;")
         satir.addWidget(self.no_et)
@@ -1038,8 +1086,7 @@ class OlayKarti(QFrame):
         self.etiket_yer = QHBoxLayout()
         self.etiket_yer.setSpacing(6)
         alt.addLayout(self.etiket_yer)
-        for ik, ip, sig in (("youtube", "YouTube yükleme ayrıntılarını aç", self.youtubeIstegi),
-                            ("external-link", "Kick'te aç", self.kickIstegi)):
+        for ik, ip, sig in (("external-link", "Kick'te aç", self.kickIstegi), ("folder-open", "Klasörü aç", self.klasorIstegi)):
             d = ikon_dugme(ik, ip, "hayalet", 32)
             d.clicked.connect(lambda _=False, s=sig: s.emit(self.olay))
             alt.addWidget(d)
@@ -1069,6 +1116,12 @@ class OlayKarti(QFrame):
         if not self._secimde and not self.onay.secili:
             self.onay.hide()
         super().leaveEvent(e)
+
+    def deger_ata(self, d):
+        """Video değeri rozeti (tasarım v3.2); d: {video_puani, gerekce, ...} ya da None (puanlanmadı)."""
+        d = d or {}
+        g = d.get("gerekce") or ("" if d.get("video_puani") is not None else "Puanlanmadı. Üstteki 'Hepsini puanla' ile video değeri hesaplanır.")
+        self.rozet.ayarla(d.get("video_puani"), g)
 
     def kesit_ata(self, d, motor=None):
         self.cip.ata(d, motor, self.olay.yayinci)
@@ -1146,13 +1199,14 @@ class FiltreDurumu:
     puan_min: float = 0.0
     puan_max: float | None = None
     arama: str = ""
-    siralama: str = "yeni"                  # yeni|eski|puan_cok|puan_az|yayinci
+    siralama: str = "deger"                 # deger (video değeri, varsayılan)|yeni|eski|puan_cok|puan_az|yayinci
+    sekme: str = "videoluk"                 # videoluk|tumu (Olaylar sekmeleri; hiçbir olay silinmez)
     kesit_bekleyen: bool = False
     kesit: str | None = None                # None|hazir|iniyor_kuyrukta|basarisiz|kapali
 
 
 TARIH_ADLARI = {"bugun": "Bugün", "dun": "Dün", "7": "Son 7 gün", "30": "Son 30 gün", "tumu": "Tümü", "ozel": "Özel aralık"}
-SIRA_ADLARI = {"yeni": "Yeni → eski", "eski": "Eski → yeni", "puan_cok": "Puan ↓", "puan_az": "Puan ↑", "yayinci": "Yayıncı A-Z"}
+SIRA_ADLARI = {"deger": "Puana göre", "yeni": "Saate göre ↓", "eski": "Saate göre ↑", "puan_cok": "Güç puanına göre ↓", "puan_az": "Güç puanına göre ↑", "yayinci": "Yayıncı A-Z"}
 ETIKET_ADLARI = {None: "Hepsi", "etiketsiz": "Etiketsiz", "gercek": "Gerçek", "sahte": "Sahte"}
 
 
@@ -1179,10 +1233,14 @@ _KESIT_GRUP = {"hazir": ("hazir",), "iniyor_kuyrukta": ("iniyor", "kuyrukta", "i
                "kapali": ("kapali", "yok")}
 
 
-def filtrele(olaylar, d: FiltreDurumu, dosyalar: dict | None = None, arama_kumesi: set | None = None, kesitler: dict | None = None):
-    """Olay listesini FiltreDurumu'na göre süz ve sırala."""
+def filtrele(olaylar, d: FiltreDurumu, dosyalar: dict | None = None, arama_kumesi: set | None = None, kesitler: dict | None = None,
+             degerler: dict | None = None):
+    """Olay listesini FiltreDurumu'na göre süz ve sırala. degerler: olay_id -> video değeri sözlüğü (Videoluk sekmesi + 'deger' sırası)."""
     cik = []
+    dg = degerler or {}
     for o in olaylar:
+        if d.sekme == "videoluk" and not (dg.get(o.olay_id) or {}).get("videoluk"):
+            continue
         if d.yayincilar and o.yayinci not in d.yayincilar:
             continue
         if d.etiket == "etiketsiz" and o.etiket is not None:
@@ -1200,7 +1258,8 @@ def filtrele(olaylar, d: FiltreDurumu, dosyalar: dict | None = None, arama_kumes
         if d.arama and arama_kumesi is not None and o.olay_id not in arama_kumesi:
             continue
         cik.append(o)
-    key = {"yeni": (lambda o: o.an, True), "eski": (lambda o: o.an, False), "puan_cok": (lambda o: o.puan, True),
+    key = {"deger": (lambda o: ((dg.get(o.olay_id) or {}).get("video_puani") is not None, (dg.get(o.olay_id) or {}).get("video_puani") or 0, o.puan), True),
+           "yeni": (lambda o: o.an, True), "eski": (lambda o: o.an, False), "puan_cok": (lambda o: o.puan, True),
            "puan_az": (lambda o: o.puan, False), "yayinci": (lambda o: (o.yayinci, -o.an), False)}[d.siralama]
     cik.sort(key=key[0], reverse=key[1])
     return cik
@@ -1323,7 +1382,7 @@ class FiltreCubugu(QWidget):
 
     def temizle(self):
         a, s = self.d.siralama, self.d.tarih
-        self.d = FiltreDurumu(tarih="bugun", siralama=a)
+        self.d = FiltreDurumu(tarih="bugun", siralama=a, sekme=self.d.sekme)
         self.ara.blockSignals(True)
         self.ara.clear()
         self.ara.blockSignals(False)

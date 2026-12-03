@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import time
 
+from . import sinirlar as SN
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox,
@@ -144,7 +145,7 @@ class KesitDurumKarti(QFrame):
             nedeni = f"Kick engelledi. {dk} dk sonra denenebilir."
         elif m_d == "duraklatildi" or d.durum == "duraklatildi":
             nedeni = "Otomatik kesit duraklatıldı. Önce Devam et."
-        elif kuyruk is not None and kuyruk.saat_sinir and kuyruk.saat_kullanim >= kuyruk.saat_sinir:
+        elif kuyruk is not None and SN.acik() and kuyruk.saat_sinir and kuyruk.saat_kullanim >= kuyruk.saat_sinir:
             nedeni = f"Bu saatlik indirme sınırı doldu ({kuyruk.saat_kullanim}/{kuyruk.saat_sinir}). {time.strftime('%H:00', time.localtime(time.time() + 3600))}'te açılır."
         elif d.durum in ("iniyor", "kuyrukta", "isleniyor"):
             nedeni = "Kesit zaten sırada ya da iniyor."

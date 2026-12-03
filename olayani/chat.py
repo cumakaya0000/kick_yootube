@@ -78,32 +78,7 @@ class OlayChat:
 
 
 def _zaman(iso):
-    if not iso:
-        return 0.0
-    s = str(iso).strip()
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    if "." in s:
-        p = s.split(".", 1)
-        sub = p[1]
-        tz = ""
-        if "+" in sub:
-            sub, tz = sub.split("+", 1)
-            tz = "+" + tz
-        elif "-" in sub:
-            sub, tz = sub.split("-", 1)
-            tz = "-" + tz
-        sub = sub[:6].ljust(6, "0")
-        s = p[0] + "." + sub + (tz if tz else "+00:00")
-    elif "+" not in s and "-" not in s[10:]:
-        s = s + "+00:00"
-    try:
-        return datetime.fromisoformat(s).timestamp()
-    except (ValueError, TypeError):
-        try:
-            return float(iso)
-        except (ValueError, TypeError):
-            return 0.0
+    return datetime.fromisoformat(iso[:26].rstrip("Z") + "+00:00").timestamp()
 
 
 def parcala(icerik):
@@ -301,7 +276,10 @@ def aralik_mesajlari(yayinci, bas, son, en_fazla=6000):
                 if t > son + 30:
                     break
                 if bas <= t <= son:
-                    c = mesaj_cevir(json.loads(s))
+                    try:
+                        c = mesaj_cevir(json.loads(s))
+                    except ValueError:
+                        continue
                     if c:
                         out.append(c)
     out.sort(key=lambda m: m.zaman)

@@ -663,16 +663,6 @@ def kesit_motoru_baslat():
         f()
 
 
-def kesit_motoru_devam():
-    """Kullanıcının duraklattığı otomatik kesit motorunu sürdürür."""
-    if TAKLIT:
-        return
-    f = _var("motor_devam") or _var("kesit_motoru_devam")
-    if f is None:
-        raise _hata_yok("motor_devam")
-    return f()
-
-
 def detay_logu() -> str:
     """Motor ayrıntısı: son 20 log satırı."""
     f = _var("kesit_log_oku") or _var("kesit_motoru_log")

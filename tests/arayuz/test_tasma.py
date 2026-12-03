@@ -87,7 +87,7 @@ def test_ust_cubuk_cipleri_sigar(pencere_yap, boyut):
         assert r.right() <= p.width(), f"{c.kisim} pencere dışında"
         assert r.left() >= onceki - 1, f"{c.kisim} öncekiyle çakışıyor"
         onceki = r.right()
-        assert QFontMetrics(c.font()).horizontalAdvance(c._m) <= c.width()
+        assert QFontMetrics(c.font()).horizontalAdvance(c.goruntulenen()) <= c.width()
     assert cipler and min(c.mapTo(p, c.rect().topLeft()).x() for c in cipler) >= solu, "çipler başlığın üstüne biniyor"
 
 

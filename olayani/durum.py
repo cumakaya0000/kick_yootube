@@ -13,13 +13,13 @@ import time
 from collections import deque
 from pathlib import Path
 
+from . import saglam
 from .kick_api import KOK
 
 DURUM_KLASORU = KOK / "data" / "durum"
 DURUM_DOSYASI = DURUM_KLASORU / "dinleyici_durum.json"
 PID_DOSYASI = DURUM_KLASORU / "dinleyici_pid.json"
 OLAY_AKISI = DURUM_KLASORU / "olay_akisi.jsonl"
-KOMUT_DOSYASI = DURUM_KLASORU / "dinleyici_komut.json"
 SEMA_SURUMU = 1
 
 
@@ -27,43 +27,14 @@ def atomik_yaz(yol, veri):
     """JSON'u geçici dosyaya yazıp yerine taşır (okuyan yarım dosya görmez)."""
     yol = Path(yol)
     yol.parent.mkdir(parents=True, exist_ok=True)
-    gecici = yol.with_name(f"{yol.name}.{os.getpid()}_{time.time_ns()}.tmp")
-    gecici.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
-    if os.name != "nt":
-        try:
-            os.chmod(gecici, 0o600)
-        except OSError:
-            pass
-    # Windows'ta başka bir süreç okuma amacıyla dosyayı tutuyorsa os.replace WinError 5 verebilir.
-    son_hata = None
-    for deneme in range(10):
-        try:
-            os.replace(gecici, yol)
-            return
-        except (PermissionError, OSError) as e:
-            son_hata = e
-            time.sleep(0.04 * (deneme + 1))
+    gecici = saglam.gecici_ad(yol)
     try:
-        yol.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+        gecici.write_text(json.dumps(veri, ensure_ascii=False), encoding="utf-8")
+        os.chmod(gecici, 0o600)
+        os.replace(gecici, yol)
+    except BaseException:
         gecici.unlink(missing_ok=True)
-    except Exception:
-        if son_hata:
-            raise son_hata
-
-
-def komut_yaz(komut):
-    atomik_yaz(KOMUT_DOSYASI, {"komut": komut, "zaman": time.time()})
-
-
-def komut_al():
-    komut = json_oku(KOMUT_DOSYASI)
-    if not isinstance(komut, dict):
-        return None
-    try:
-        KOMUT_DOSYASI.unlink(missing_ok=True)
-    except OSError:
-        pass
-    return komut.get("komut")
+        raise
 
 
 def json_oku(yol):

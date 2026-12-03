@@ -7,27 +7,30 @@ Kurallar:
 - Bu modül Tunel.ac()/kapat()'a, 8787 portuna ve Kick abonelik uç noktalarına DOKUNMAZ.
 """
 import json
+import logging
 import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
 
-from ._fcntl_uyum import flock
-
 import requests
 
 from . import adres as adres_mod
 from . import ag as _ag
+from . import saglam, sistem
 from . import chat as chat_mod
+from . import bekci as bekci_mod
 from . import durum as dr
 from . import istatistik as ist_mod
 from . import tunel_servisi as tunel_mod
+from . import config_yaz as config_yaz_mod
 from . import uretim_kancasi as uretim_k
 from .kesit import api as kesit_mod
 from .an_isaret import an_isaretle, an_isareti_sil, an_isaretleri, onerilen_on_pay  # noqa: F401
@@ -42,6 +45,8 @@ from . import yayin_bilgisi as yb_mod
 from . import avatar as avatar_mod
 from .kilit import Kilit
 from . import olaylar
+
+log = logging.getLogger("servis")
 from . import tespit as tespit_mod
 from .kick_api import KOD, KOK, KickAPI, ayar_oku
 
@@ -201,6 +206,7 @@ class DinleyiciDurumu:
     tunel: TunelDurumu | None = None     # tünel tutucunun durumu (dinleyici kapalıyken de dolu)
     adres: AdresDurumu | None = None     # adres onayı / uyarı bandı verisi
     sessizlik: list = field(default_factory=list)   # list[SessizYayinci]: canlı ama sessiz_bant_sn'dir mesaj yok
+    uyku_engeli: dict | None = None      # {"mod": hep|canli|kapali, "aktif": bool, "yontem": ["kde","logind"]}; eski dinleyicide None
 
 
 @dataclass
@@ -343,96 +349,51 @@ def _ag_hatasi(e):
 
 # ---------------------------------------------------------------- dinleyici süreci
 def _proc_baslangic(pid):
-    if os.name == "nt":
-        try:
-            import psutil
-            return psutil.Process(int(pid)).create_time()
-        except Exception:
-            return None
-    try:
-        alanlar = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        tik = int(alanlar[19])
-        btime = next(int(s.split()[1]) for s in Path("/proc/stat").read_text().splitlines() if s.startswith("btime"))
-        return btime + tik / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration):
-        return None
+    return sistem.surec_baslangic(pid)
 
 
 def _komut(pid):
-    if os.name == "nt":
-        try:
-            import psutil
-            return psutil.Process(int(pid)).cmdline()
-        except Exception:
-            return []
-    try:
-        return [a for a in Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="ignore").split("\0") if a]
-    except OSError:
-        return []
+    return sistem.surec_komut(pid)
 
 
 def _bizim_dinleyici_mi(pid):
     k = _komut(pid)
     if not k or not any(Path(a).name == "dinle.py" for a in k[1:3]) or "python" not in Path(k[0]).name:
         return False
-    if os.name == "nt":
-        try:
-            import psutil
-            kok = psutil.Process(int(pid)).environ().get("OLAYANI_KOK")
-        except Exception:
-            kok = None
-        return Path(kok or KOD).resolve() == KOK
-    try:
-        env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-        kok = next((e[len(b"OLAYANI_KOK="):].decode() for e in env if e.startswith(b"OLAYANI_KOK=")), None)
-    except OSError:
-        kok = None
+    kok = sistem.surec_ortam(pid).get("OLAYANI_KOK")
     return Path(kok or KOD).resolve() == KOK
 
 
-def _windows_durum_taze(pid, yas=30):
-    """psutil yoksa yalnız aynı PID'nin canlı yazdığı durum + PID dosyasına güven."""
-    d = dr.json_oku(dr.DURUM_DOSYASI) or {}
-    p = dr.json_oku(dr.PID_DOSYASI) or {}
-    try:
-        return (int(d.get("pid", -1)) == int(pid) and int(p.get("pid", -2)) == int(pid)
-                and 0 <= time.time() - float(d.get("yazildi", 0)) <= yas)
-    except (TypeError, ValueError):
-        return False
+_dogrulanan = {}                  # pid -> süreç başlangıç zamanı (kimliği bir kez doğrulanmış dinleyici; pid yeniden kullanımı başlangıçla yakalanır)
+_tarama = {"t": 0.0, "sonuc": None}
+TARAMA_ARALIK_SN = 15.0
 
 
 def surec_bul():
-    """Çalışan dinleyiciyi bul (pid dosyası + /proc taraması; terminalden başlatılan da bulunur). Yoksa None."""
+    """Çalışan dinleyiciyi bul. Hızlı yol: pid dosyası + (bir kez doğrulanmış pid için yalnız /proc/<pid>/stat başlangıç zamanı).
+    pid dosyası yoksa/eskiyse /proc taraması en çok 15 sn'de bir yapılır (baslat() önbelleği sıfırlar). Yoksa None."""
     p = dr.json_oku(dr.PID_DOSYASI) or {}
     pid = p.get("pid")
-    if os.name == "nt":
-        try:
-            import psutil
-        except ImportError:
-            psutil = None
-        if psutil is None:
-            pid_ = p.get("pid")
-            if pid_ and _windows_durum_taze(pid_):
-                return DinleyiciSurec(int(pid_), p.get("baslangic") or _proc_baslangic(pid_), "durum_dosyasi", [])
-            return None
-        if pid and _bizim_dinleyici_mi(pid):
-            return DinleyiciSurec(int(pid), p.get("baslangic") or _proc_baslangic(pid), "pid_dosyasi", _komut(pid))
-        try:
-            for pr in psutil.process_iter(["pid", "cmdline", "create_time"]):
-                pid_ = pr.info.get("pid")
-                if pid_ and int(pid_) != os.getpid() and _bizim_dinleyici_mi(pid_):
-                    return DinleyiciSurec(int(pid_), pr.info.get("create_time"), "tarama", pr.info.get("cmdline") or [])
-        except Exception:
-            pass
-        if pid and _windows_durum_taze(pid):
-            return DinleyiciSurec(int(pid), p.get("baslangic") or _proc_baslangic(pid), "durum_dosyasi", _komut(pid))
-        return None
-    if pid and Path(f"/proc/{pid}").exists() and _bizim_dinleyici_mi(pid):
-        return DinleyiciSurec(pid, p.get("baslangic"), "pid_dosyasi", _komut(pid))
-    for d in Path("/proc").iterdir():
-        if d.name.isdigit() and int(d.name) != os.getpid() and _bizim_dinleyici_mi(int(d.name)):
-            return DinleyiciSurec(int(d.name), _proc_baslangic(int(d.name)), "tarama", _komut(int(d.name)))
-    return None
+    if pid and sistem.surec_canli_mi(pid):
+        bas = _proc_baslangic(pid)
+        if _dogrulanan.get(pid) is not None and bas is not None and _dogrulanan[pid] == bas:
+            return DinleyiciSurec(pid, p.get("baslangic"), "pid_dosyasi", _komut(pid))
+        if _bizim_dinleyici_mi(pid):
+            _dogrulanan[pid] = bas
+            return DinleyiciSurec(pid, p.get("baslangic"), "pid_dosyasi", _komut(pid))
+    _dogrulanan.pop(pid, None)
+    simdi = time.time()
+    if simdi - _tarama["t"] < TARAMA_ARALIK_SN:
+        s = _tarama["sonuc"]
+        if s is None or (sistem.surec_canli_mi(s.pid) and _proc_baslangic(s.pid) == s.baslangic):
+            return s
+    sonuc = None
+    for d in sistem.surec_pidleri():
+        if d != os.getpid() and _bizim_dinleyici_mi(d):
+            sonuc = DinleyiciSurec(d, _proc_baslangic(d), "tarama", _komut(d))
+            break
+    _tarama.update(t=simdi, sonuc=sonuc)
+    return sonuc
 
 
 def baslat(yayincilar=None, sure=0, abonelik_birak=False):
@@ -441,24 +402,23 @@ def baslat(yayincilar=None, sure=0, abonelik_birak=False):
     (KOK / "logs").mkdir(exist_ok=True)
     dr.DURUM_KLASORU.mkdir(parents=True, exist_ok=True)
     with open(dr.DURUM_KLASORU / "dinleyici_baslat.kilit", "a+") as kf:
-        try:
-            flock(kf, 2 | 4)
-        except OSError:
+        if not sistem.dosya_kilitle(kf, bekle=False):
             raise DinleyiciHatasi("Dinleyici şu an başka bir yerden başlatılıyor, biraz bekle.")
+        if not sure:
+            bekci_mod.istek_yaz(True)
+        _tarama['t'] = 0.0
         mevcut = surec_bul()
         if mevcut:
             raise DinleyiciHatasi(f"Dinleyici zaten çalışıyor (pid {mevcut.pid}).")
-        py = (KOD / ".venv" / "Scripts" / "python.exe" if os.name == "nt"
-              else KOD / ".venv" / "bin" / "python")
-        komut = [str(py if py.exists() else sys.executable), str(KOD / "dinle.py"), *[y.lower() for y in (yayincilar or [])]]
+        komut = [sistem.python_yolu(KOD), str(KOD / "dinle.py"), *[y.lower() for y in (yayincilar or [])]]
         if sure:
             komut += ["--sure", str(int(sure))]
         if abonelik_birak:
             komut.append("--abonelik-birak")
         cikti = open(KOK / "logs" / "dinle_cikti.log", "ab")
         try:
-            pr = subprocess.Popen(komut, cwd=KOD, stdout=cikti, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                  start_new_session=True, env={**os.environ, "OLAYANI_KOK": str(KOK)})
+            pr = subprocess.Popen(sistem.ayri_grup_oneki() + komut, cwd=KOD, stdout=cikti, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                  **sistem.yeni_oturum_ayari(), env={**os.environ, "OLAYANI_KOK": str(KOK)})
         except OSError as e:
             raise DinleyiciHatasi("Dinleyici başlatılamadı.", str(e))
         finally:
@@ -466,6 +426,7 @@ def baslat(yayincilar=None, sure=0, abonelik_birak=False):
         for _ in range(6):
             time.sleep(0.5)
             if pr.poll() is not None:
+                _tarama['t'] = 0.0
                 diger = surec_bul()
                 if diger:
                     raise DinleyiciHatasi(f"Dinleyici zaten çalışıyor (pid {diger.pid}).")
@@ -479,22 +440,19 @@ def baslat(yayincilar=None, sure=0, abonelik_birak=False):
 
 def durdur(zaman_asimi=60):
     """SIGTERM (temiz kapanış: abonelik silme + tünel kapatma). zaman_asimi dolarsa durdu=False döner, süreç ÖLDÜRÜLMEZ
-    (devam etmek için zorla_durdur()). Bloklayıcı → thread'de çağır."""
+    (devam etmek için zorla_durdur()). Bloklayıcı → thread'de çağır. Bekçi artık kendiliğinden açmaz."""
+    bekci_mod.istek_yaz(False)
     s = surec_bul()
     if not s:
         return DurdurSonucu(True, None, 0.0, "Dinleyici zaten kapalı.")
     t0 = time.time()
-    try:
-        if os.name == "nt":
-            dr.komut_yaz("durdur")
-        else:
-            os.kill(s.pid, signal.SIGTERM)
-    except ProcessLookupError:
+    sonuc = sistem.surec_sonlandir_sonuc(s.pid)
+    if sonuc == "yok":
         return DurdurSonucu(True, s.pid, 0.0, "Dinleyici zaten kapalı.")
-    except PermissionError as e:
-        raise DinleyiciHatasi("Dinleyiciye sinyal gönderilemedi (izin yok).", str(e))
+    if sonuc != "tamam":
+        raise DinleyiciHatasi("Dinleyiciye sinyal gönderilemedi (izin yok).", sonuc)
     while time.time() - t0 < zaman_asimi:
-        if not _surec_var_mi(s.pid) or surec_bul() is None:
+        if not sistem.surec_canli_mi(s.pid) or surec_bul() is None:
             return DurdurSonucu(True, s.pid, round(time.time() - t0, 1), "Dinleyici durduruldu.")
         time.sleep(0.5)
     return DurdurSonucu(False, s.pid, round(time.time() - t0, 1),
@@ -502,45 +460,65 @@ def durdur(zaman_asimi=60):
                         "Beklemeye devam edebilir ya da zorla durdurabilirsin.")
 
 
+def _arka_is_pidleri():
+    """Bizim sanal ortamın python'uyla çalışan arka plan işleri (değerlendirme, üretim, tarama): durum dosyasında görünmeyenler dahil."""
+    py, bulunan = sistem.python_yolu(KOD), []
+    for pid in sistem.surec_pidleri():
+        k = _komut(pid) if pid != os.getpid() else ""
+        k = k if isinstance(k, str) else " ".join(k or [])
+        if str(py) in k and re.search(r"-m olayani\.(analiz|uretim_kancasi|uretim|medya|gecmis)\b", k) \
+                and (sistem.surec_ortam(pid).get("OLAYANI_KOK") or str(KOD)) == str(KOK):      # yalnız bu kurulumun işleri
+            bulunan.append(pid)
+    return bulunan
+
+
+def tumunu_kapat(ilerleme=None):
+    """Tepsiden "Tamamen kapat": arka plandaki HER ŞEY durur (dinleyici → değerlendirme → kesit motoru → tünel). Kuyruk kalıcıdır,
+    sonraki açılışta kaldığı yerden sürer. Kick abonelikleri silinmez. Bloklayıcı → thread'de çağır. Dönüş: {ad: bool durdu mu}."""
+    from .kesit import api as kesit_api
+    from . import tunel_servisi as tunel_mod
+    bildir_ = ilerleme or (lambda m: None)
+
+    def dene(fn):
+        try:
+            return bool(fn())
+        except Exception as e:      # noqa
+            log.warning("tümünü kapat: %s", e)
+            return False
+
+    def analiz():
+        with _VD_KILIT:
+            _VD_SIRA.clear()
+        for pid in _arka_is_pidleri():
+            for p in sistem.alt_surecler(pid) + [pid]:
+                sistem.surec_sonlandir_sonuc(p)
+        return True
+
+    s = {}
+    bildir_("Dinleyici kapatılıyor…")      # önce dinleyici: yoksa motoru ve tüneli yeniden başlatır
+    s["dinleyici"] = dene(lambda: durdur(30).durdu) or dene(zorla_durdur)
+    bildir_("Kesit motoru kapatılıyor…")
+    s["analiz"] = dene(analiz)
+    s["kesit"] = dene(lambda: kesit_api.motor_durdur() is not False)
+    bildir_("Bağlantı kapatılıyor…")
+    s["tunel"] = dene(tunel_mod.tutucu_durdur)
+    return s
+
+
 def zorla_durdur():
     """İkinci SIGTERM (dinle.py hemen çıkar, tüneli kapatır); 10 sn sonra hâlâ yaşıyorsa SIGKILL. Dönüş: bool durdu mu."""
     s = surec_bul()
     if not s:
         return True
-    if os.name == "nt":
-        dr.komut_yaz("durdur")
-        t0 = time.time()
-        while time.time() - t0 < 10:
-            if not _surec_var_mi(s.pid):
-                return True
-            time.sleep(0.3)
-        try:
-            import psutil
-            psutil.Process(s.pid).kill()
-        except Exception:
-            pass
-        return not _surec_var_mi(s.pid)
-    for sinyal, bekle in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
-        try:
-            os.kill(s.pid, sinyal)
-        except ProcessLookupError:
+    for zorla, bekle in ((False, 10), (True, 5)):
+        if sistem.surec_sonlandir_sonuc(s.pid, zorla=zorla) == "yok":
             return True
         t0 = time.time()
         while time.time() - t0 < bekle:
-            if not _surec_var_mi(s.pid):
+            if not sistem.surec_canli_mi(s.pid):
                 return True
             time.sleep(0.3)
-    return not _surec_var_mi(s.pid)
-
-
-def _surec_var_mi(pid):
-    if os.name == "nt":
-        try:
-            import psutil
-            return psutil.pid_exists(int(pid)) or _windows_durum_taze(pid)
-        except Exception:
-            return _windows_durum_taze(pid)
-    return Path(f"/proc/{pid}").exists()
+    return not sistem.surec_canli_mi(s.pid)
 
 
 def yeniden_dene(yayincilar=None):
@@ -564,12 +542,8 @@ def webhook_yeniden_ac():
         raise DinleyiciHatasi("Dinleyici çalışmıyor.")
     if not isinstance(d, dict) or d.get("pid") != s.pid:
         raise DinleyiciHatasi("Çalışan dinleyici eski sürüm; bu özellik için dinleyiciyi yeniden başlatman gerekiyor.")
-    if os.name == "nt":
-        dr.komut_yaz("adres_yenile")
-    elif hasattr(signal, "SIGUSR1"):
-        os.kill(s.pid, signal.SIGUSR1)
-    else:
-        raise DinleyiciHatasi("Tüneli yeniden açma bu işletim sisteminde desteklenmiyor.")
+    if not sistem.surec_yenile_sinyali(s.pid):          # Windows: SIGUSR1 yok → bayrak dosyası (dinle.py okur)
+        dr.atomik_yaz(dr.DURUM_KLASORU / "dinleyici_yenile.bayrak", {"zaman": time.time()})
 
 
 # ---------------------------------------------------------------- canlı durum
@@ -607,7 +581,7 @@ def _durum_oku_temel(eski_sn=20):
         kick_webhook_acik=bool(d.get("kick_webhook_acik", True)), ag_durumu=d.get("ag_durumu"),
         proxy_adresi=d.get("proxy_adresi"), ag_secili=d.get("ag_secili"), ag_etiketi=d.get("ag_etiketi"),
         sayac=Sayac(**{k: v for k, v in (d.get("sayac") or {}).items() if k in Sayac.__dataclass_fields__}),
-        uyarilar=[Uyari(**u) for u in d.get("uyarilar", [])])
+        uyarilar=[Uyari(**u) for u in d.get("uyarilar", [])], uyku_engeli=d.get("uyku_engeli"))
     simdi = time.time()
     for y in d.get("yayincilar", []):
         y = {k: v for k, v in y.items() if k in YayinciDurumu.__dataclass_fields__}
@@ -657,7 +631,7 @@ def ag_secimi():
 
 
 def ag_gecidi_algila():
-    """Varsayılan ağ geçidini (sudo'suz, /proc/net/route) ve ondan türeyen proxy adresini bulur, portu yoklar.
+    """Varsayılan ağ geçidini (sudo'suz; Linux rota tablosu, Windows `route print`) ve ondan türeyen proxy adresini bulur, portu yoklar.
     Ayar proxy_otomatik kapalıysa gecit yine okunur ama proxy elle girilen adrestir. Hata fırlatmaz; ≤1,5 sn."""
     _ag.tazele()
     p, kaynak, g = _ag.proxy_cozumle(taze=True)
@@ -751,6 +725,154 @@ def olaylari_getir(gun=None, yayinci=None):
     return sorted(sonuc, key=lambda o: o.no)
 
 
+# ---------------------------------------------------------------- video değeri (olayani/analiz/birlesik.py)
+def _neden_oku(klasor):
+    try:
+        return json.loads((Path(klasor) / "neden_olay.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def videoluk_esigi():
+    """Son puanın "videoluk" sayıldığı eşik (config.yaml analiz.videoluk_esik, varsayılan 50)."""
+    try:
+        return float((ayar_oku().get("analiz") or {}).get("videoluk_esik", 50))
+    except (TypeError, ValueError):
+        return 50.0
+
+
+def olay_nedeni(tarih, no):
+    """"Neden olay?" kartı verisi: neden_olay.json içeriği ya da None (henüz değerlendirilmedi).
+    {puan, sinyal_puani, llm_puani|None, videoluk, gerekce, sinyal_gerekcesi, saniye (kesit içi)|None, kanca, bilesen, kare_sayisi,
+    konusma_var, llm_kullanildi, llm_hata, hesap_zamani, sure}"""
+    _, klasor = _olay_bul(tarih, no)
+    return _neden_oku(klasor)
+
+
+def olaylari_puana_gore(gun=None, yayinci=None, sadece_videoluk=False, gunler=None):
+    """gunler: None (varsayılan) -> tek gün `gun` (geriye uyumlu). Liste ['2026-11-30', ...] -> o günlerin hepsi tek sıralamada;
+    'hepsi' -> bütün günler (gunleri_listele()); tamsayı N -> son N gün (olay olan günlerden en yeni N). Günü d['olay'].tarih verir.
+    Bir günün (ya da günlerin) olayları VİDEO DEĞERİ puanına göre azalan sırada (Olaylar ekranı varsayılanı). Hiçbir olay elenmez;
+    sadece_videoluk=True yalnız "Videoluk" sekmesi içindir (puan >= videoluk_esigi()). Değerlendirilmemiş olaylar sonda, güç puanına göre.
+    -> [{'olay': Olay, 'video_puani': float|None, 'videoluk': bool, 'gerekce': str, 'saniye': float|None, 'kanca': str, 'degerlendirildi': bool}]"""
+    esik = videoluk_esigi()
+    liste = []
+    if gunler is None:
+        kaynak = olaylari_getir(gun, yayinci)
+    else:
+        if gunler == "hepsi":
+            gunler = gunleri_listele()
+        elif isinstance(gunler, int) and not isinstance(gunler, bool):
+            gunler = gunleri_listele()[:max(0, gunler)]
+        elif not isinstance(gunler, (list, tuple)):
+            raise AyarHatasi("gunler liste, 'hepsi' ya da son N gün (sayı) olmalı.")
+        kaynak = [o for g in dict.fromkeys(gunler) for o in olaylari_getir(g, yayinci)]
+    for o in kaynak:
+        n = _neden_oku(o.klasor_yolu)
+        vp = n["puan"] if n else None
+        liste.append({"olay": o, "video_puani": vp, "videoluk": bool(vp is not None and vp >= esik),
+                      "gerekce": (n or {}).get("gerekce", ""), "saniye": (n or {}).get("saniye"), "kanca": (n or {}).get("kanca", ""),
+                      "degerlendirildi": n is not None})
+    liste.sort(key=lambda d: (d["video_puani"] is None, -(d["video_puani"] or 0), -d["olay"].puan))
+    return [d for d in liste if d["videoluk"]] if sadece_videoluk else liste
+
+
+def video_degeri_durumu():
+    """Arka plan değerlendirmesinin durumu: {'durum': 'yok'|'calisiyor'|'bitti'|'hata', 'toplam', 'islenen', 'pid', 'guncelleme', 'hata'}."""
+    try:
+        d = json.loads((KOK / "data" / "analiz" / "durum.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"durum": "yok"}
+    if d.get("durum") == "calisiyor":
+        if not sistem.surec_canli_mi(d.get("pid") or 0):
+            d["durum"] = "hata"
+            d["hata"] = "süreç beklenmedik biçimde kapandı"
+    return d
+
+
+_VD_SIRA = []                       # bekleyen tek olay işleri: [(tarih, sira, klasor)]
+_VD_KILIT = threading.Lock()
+_VD_SON = [None]                    # son başlatılan Popen
+_VD_IS_PARCACIGI = [None]
+
+
+def _vd_mesgul():
+    p = _VD_SON[0]
+    if p is not None and p.poll() is None:
+        return True
+    return video_degeri_durumu().get("durum") == "calisiyor"
+
+
+def _vd_baslat(arglar, yeniden):
+    (KOK / "logs").mkdir(exist_ok=True)
+    cikti = open(KOK / "logs" / "analiz.log", "ab")
+    try:
+        pr = subprocess.Popen(sistem.agir_is_oneki(19) + [sistem.python_yolu(KOD), "-m", "olayani.analiz.birlesik"] + arglar +
+                              (["--yeniden"] if yeniden else []), cwd=KOD, stdout=cikti, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL, **sistem.yeni_oturum_ayari(dusuk=True), env={**os.environ, "OLAYANI_KOK": str(KOK)})
+    finally:
+        cikti.close()
+    _VD_SON[0] = pr
+    return pr.pid
+
+
+def _vd_sira_isle():
+    """Bekleyen tek olay işlerini, çalışan değerlendirme bitince sırayla başlatır (en çok 1 süreç)."""
+    while True:
+        with _VD_KILIT:
+            if not _VD_SIRA:
+                _VD_IS_PARCACIGI[0] = None
+                return
+            mesgul = _vd_mesgul()
+            if not mesgul:
+                _t, _n, klasor, yeniden = _VD_SIRA.pop(0)
+                try:
+                    _vd_baslat(["klasor", str(klasor)], yeniden)
+                except OSError:
+                    pass
+        time.sleep(2.0)
+
+
+def video_degeri_hesapla(tarih=None, sira=None, yeniden=False):
+    """Video değeri değerlendirmesini AYRI süreçte, düşük öncelikle (nice 19) başlatır (Whisper -> Gemma görsel; iş bitince süreç kapanır,
+    modeller bellekten çıkar). AYNI ANDA TEK değerlendirme.
+      sira=None : günün (varsayılan bugün) tüm olayları. Zaten çalışıyorsa yenisini başlatmaz. -> pid (int)
+      sira=N    : yalnız tarih gününün N numaralı olayı. Değerlendirme meşgulse işi sıraya alır ve 'kuyrukta' (str) döner; sıra
+                  boşalınca otomatik başlar. Başladıysa -> pid (int). Aynı olay zaten sıradaysa yine 'kuyrukta'.
+    yeniden=True: neden_olay.json varsa da yeniden hesapla. (Geriye uyum: ikinci konumsal argüman bool ise yeniden sayılır.)
+    Sonuç neden_olay.json/meta.json'a yazılır; ilerleme video_degeri_durumu()."""
+    if isinstance(sira, bool):
+        sira, yeniden = None, sira
+    tarih = tarih or bugun()
+    if not _GUN.match(tarih):
+        raise AyarHatasi("Tarih YYYY-AA-GG biçiminde olmalı.")
+    if sira is None:
+        if video_degeri_durumu().get("durum") == "calisiyor":
+            return video_degeri_durumu().get("pid")
+        return _vd_baslat(["gun", tarih], yeniden)
+    if isinstance(sira, bool) or not isinstance(sira, int):
+        raise AyarHatasi("Olay sırası tam sayı olmalı.")
+    _, klasor = _olay_bul(tarih, sira)
+    with _VD_KILIT:
+        if any(k == klasor for _t, _n, k, _y in _VD_SIRA):
+            return "kuyrukta"
+        if _VD_SIRA or _vd_mesgul():
+            _VD_SIRA.append((tarih, sira, klasor, yeniden))
+            if _VD_IS_PARCACIGI[0] is None:
+                t = threading.Thread(target=_vd_sira_isle, name="vd-sira", daemon=True)
+                _VD_IS_PARCACIGI[0] = t
+                t.start()
+            return "kuyrukta"
+        return _vd_baslat(["klasor", str(klasor)], yeniden)
+
+
+def etiket_agirlik_ozeti():
+    """Etiketlerin ağırlıklara etkisi: {'n','n_gercek','n_sahte','guven','carpan': {sinyal: x}, 'ortalama', 'metin': str}."""
+    from .analiz import etiket_agirlik
+    h = etiket_agirlik.hesapla()
+    return {**h, "metin": etiket_agirlik.ozet_metin()}
+
+
 def tespiti_calistir(yayincilar=None, klasor_yaz=True, uretim=True):
     """Bütün kayıtlı chat üzerinde tespiti elle çalıştırır (tespit.py gibi). Bildirim göndermez. Ağ yok ama
     büyük veride birkaç sn sürebilir → thread. uretim=True: yeni/puanı değişen/üretimi eksik olaylar için
@@ -766,8 +888,6 @@ def tespiti_calistir(yayincilar=None, klasor_yaz=True, uretim=True):
             bulunan += 1
             gunler.add(tespit_mod.kick_saati(c["an"]).strftime("%Y-%m-%d"))
             if klasor_yaz:
-                if olaylar.silindi_mi(c, a["sogume_sn"]):
-                    continue
                 yeni_mi = not olaylar.bilinen_mi(c, a["sogume_sn"])
                 yeni += yeni_mi
                 gun, no, k = olaylar.numara_ver(c, a["sogume_sn"])
@@ -791,63 +911,6 @@ def _olay_bul(gun, no):
     if not kayit or not klasor or not (klasor / "meta.json").exists():
         raise ServisHatasi(f"#{no:03d} numaralı olay bulunamadı.")
     return kayit, klasor
-
-
-def olayi_sil(olay):
-    """Olayı ve tüm yerel çıktılarını sil; tombstone ile otomatik yeniden oluşmasını engelle."""
-    o = _olay_coz(olay)
-    # Event objects displayed in the UI may predate metadata refreshes/renames.
-    # Re-read the current record by its stable date + sequence number; all identity checks below still apply.
-    if isinstance(olay, Olay):
-        guncel = next((x for x in olaylari_getir(o.tarih) if int(x.no) == int(o.no)), None)
-        if guncel is None:
-            raise ServisHatasi("Olay artık kayıtlı değil; listeyi yenile.")
-        o = guncel
-    gun, no = o.tarih, int(o.no)
-    kayit, klasor = _olay_bul(gun, no)
-    kok = CIKTI.resolve()
-    hedef = klasor.resolve()
-    if hedef == kok or not hedef.is_relative_to(kok) or klasor.is_symlink():
-        raise ServisHatasi("Olay klasörü güvenli biçimde silinemedi.")
-    meta_yol = klasor / "meta.json"
-    try:
-        meta = json.loads(meta_yol.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        raise ServisHatasi("Olay bilgisi okunamadı; hiçbir dosya silinmedi.") from e
-    # Eski olay meta.json'larında sira_no alanı olmayabiliyor; sıra kaydı ve
-    # klasör numarası zaten doğrulandı. Varsa alanları çapraz kontrol et.
-    if str(kayit.get("yayinci") or "").casefold() != o.yayinci.casefold():
-        raise ServisHatasi("Olayın sıra kaydı değişmiş; güvenlik için silme durduruldu.")
-    meta_no = meta.get("sira_no")
-    meta_yayinci = meta.get("yayinci")
-    try:
-        no_uyuyor = meta_no in (None, "") or int(meta_no) == no
-    except (TypeError, ValueError):
-        no_uyuyor = False
-    if not no_uyuyor or (meta_yayinci and str(meta_yayinci).casefold() != o.yayinci.casefold()):
-        raise ServisHatasi("Olay bilgisi değişmiş; güvenlik için silme durduruldu.")
-
-    # Önce tombstone yazılır: çalışan üretim/kesit işçileri bu olayı artık yeniden kuyruğa alamaz.
-    olaylar.SILINENLER.parent.mkdir(parents=True, exist_ok=True)
-    with open(olaylar.SILINENLER, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"tarih": gun, "no": no, "yayinci": o.yayinci, "an": o.an,
-                            "olay_id": o.olay_id, "silinme_zamani": time.time()}, ensure_ascii=False) + "\n")
-    sira = olaylar._sira_oku(gun)
-    sira["olaylar"] = [x for x in sira.get("olaylar", []) if int(x.get("no", -1)) != no]
-    olaylar._sira_yaz(gun, sira)
-    try:
-        kesit_mod._komut(komut="olay_sil", tarih=gun, no=no)
-    except OSError:
-        pass  # motor tombstone dosyasını da kontrol eder
-    for deneme in range(6):
-        try:
-            shutil.rmtree(klasor)
-            break
-        except OSError:
-            if deneme == 5:
-                raise
-            time.sleep(0.4)
-    return {"tarih": gun, "no": no}
 
 
 def etiketle(tarih, no, etiket, sebep=""):
@@ -892,22 +955,14 @@ def onceki_sebepler():
 
 
 def klasoru_ac(klasor_yolu):
-    """Klasörü dosya yöneticisinde açar (xdg-open). Sadece output/ altındaki klasörler."""
+    """Klasörü dosya yöneticisinde açar (sistem.klasoru_ac). Sadece output/ altındaki klasörler."""
     yol = Path(klasor_yolu).resolve()
     if CIKTI.resolve() not in yol.parents and yol != CIKTI.resolve():
         raise ServisHatasi("Sadece çıktı klasörleri açılabilir.")
     if not yol.is_dir():
         raise ServisHatasi("Klasör bulunamadı (silinmiş olabilir).")
-    try:
-        if os.name == "nt":
-            os.startfile(str(yol))
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(yol)])
-        else:
-            subprocess.Popen(["xdg-open", str(yol)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             stdin=subprocess.DEVNULL, start_new_session=True)
-    except FileNotFoundError:
-        raise ServisHatasi("Klasör bu bilgisayarda açılamadı: " + str(yol))
+    if not sistem.klasoru_ac(yol):
+        raise ServisHatasi("Dosya yöneticisi açılamadı; klasörü elle aç: " + str(yol))
 
 
 def olay_akisi_oku(konum=0):
@@ -1003,7 +1058,7 @@ def _ruamel():
     try:
         from ruamel.yaml import YAML
     except ImportError:
-        raise ServisHatasi("ruamel.yaml kurulu değil (.venv/bin/pip install ruamel.yaml).")
+        raise ServisHatasi("ruamel.yaml kurulu değil (pip install ruamel.yaml).")
     y = YAML(typ="rt")
     y.preserve_quotes = True
     y.width = 4096
@@ -1020,10 +1075,24 @@ def _config_yukle():
 
 
 def _config_yaz(veri):
-    gecici = CONFIG.with_name(CONFIG.name + ".tmp")
+    gecici = saglam.gecici_ad(CONFIG)
     with open(gecici, "w", encoding="utf-8") as f:
         _ruamel().dump(veri, f)
     os.replace(gecici, CONFIG)
+
+
+def config_ayar_yaz(bolum, **alan):
+    """Genel config yazıcı: config.yaml'daki `bolum` ('gecmis', 'youtube', 'oto_edit', 'tunel' ya da noktalı 'oto_edit.zoom') bölümüne
+    verilen alanları yazar. Yorumlar/sıra korunur, kilitli + atomik. Değer None -> anahtar silinir. Değerler str/sayı/bool/liste/sözlük olabilir
+    (sözlük/liste bütün olarak değiştirilir). Gizli bilgi (token/anahtar) için KULLANMA (.env). Geçersiz bölüm/değer -> AyarHatasi.
+    -> {'bolum': str, 'yazilan': [anahtar], 'silinen': [anahtar], 'atlanan': [anahtar]}"""
+    try:
+        yazilan, silinen, atlanan = config_yaz_mod.yaz(CONFIG, bolum, alan)
+    except ValueError as e:
+        raise AyarHatasi(str(e))
+    except OSError as e:
+        raise ServisHatasi("config.yaml yazılamadı.", str(e))
+    return {"bolum": bolum, "yazilan": yazilan, "silinen": silinen, "atlanan": atlanan}
 
 
 def _duz(x):
@@ -1046,7 +1115,7 @@ def _liste_guncelle(c, yeni):
 
 
 BILDIRIM_VARSAYILAN = {"ses": True, "masaustu": True, "klip_sor": True, "sessizlik_uyar": True, "kesit_hazir": True}
-BASLANGIC_VARSAYILAN = {"oturumda_baslat": False, "dinlemeyi_baslat": False, "arka_planda": False}
+BASLANGIC_VARSAYILAN = {"oturumda_baslat": False, "dinlemeyi_baslat": True, "arka_planda": True}
 
 
 def ayarlari_oku():
@@ -1119,6 +1188,28 @@ def tespit_ayarla(degerler):
     return ayarlari_kaydet(tespit=degerler)
 
 
+def uyku_engeli_oku():
+    """Ayardaki mod: 'hep' (varsayılan) | 'canli' | 'kapali'. Dinleyicinin o anki gerçek durumu: durum_oku().uyku_engeli."""
+    from . import uyku_engeli as ue
+    try:
+        return ue.mod_temizle((ayar_oku().get("dinleyici") or {}).get("uyku_engeli"))
+    except (OSError, ValueError, AttributeError):
+        return ue.VARSAYILAN
+
+
+def uyku_engeli_ayarla(mod):
+    """config.yaml dinleyici.uyku_engeli yazar (geçersiz mod ServisHatasi). Dinleyici ~60 sn içinde uygular; yeniden başlatma GEREKMEZ."""
+    from . import uyku_engeli as ue
+    if mod not in ue.MODLAR:
+        raise ServisHatasi("Uyku engeli: hep, canli ya da kapali olmalı.")
+    c = _config_yukle()
+    hedef = c.setdefault("dinleyici", {})
+    if hedef.get("uyku_engeli") != mod:
+        hedef["uyku_engeli"] = mod
+        _config_yaz(c)
+    return mod
+
+
 def _proxy_dogrula(p):
     return bool(re.fullmatch(r"https?://[A-Za-z0-9._-]+:\d{1,5}", p or ""))
 
@@ -1168,8 +1259,7 @@ def ayarlari_kaydet(yayincilar=None, proxy_kullan=None, proxy=None, tespit=None,
     degisen, yeniden = [], False
     if yayincilar is not None and yayincilar != list(c.get("yayincilar") or []):
         _liste_guncelle(c, yayincilar)
-        degisen.append("yayincilar")
-        yeniden = True
+        degisen.append("yayincilar")      # çalışan dinleyici config'i izler (dinle.yayincilari_yenile): yeniden başlatma gerekmez
     ag = c.setdefault("ag", {})
     if proxy_kullan is not None and bool(ag.get("proxy_kullan")) != bool(proxy_kullan):
         ag["proxy_kullan"] = bool(proxy_kullan)
@@ -1219,8 +1309,8 @@ def ayarlari_kaydet(yayincilar=None, proxy_kullan=None, proxy=None, tespit=None,
 
 def _slug(ad):
     ad = (ad or "").strip().lower()
-    ad = re.sub(r"^(https?://)?(www\.)?kick\.com/", "", ad).strip("/")
-    return ad
+    m = re.match(r"^(?:https?://)?(?:www\.)?kick\.com/([^/?#\s]+)", ad)      # yalnız gerçek kick.com bağlantısından ayıkla;
+    return m.group(1) if m else ad                                           # "a/b", "../x" gibi girdiler olduğu gibi kalır → doğrulamada reddedilir
 
 
 def yayinci_dogrula(ad):
@@ -1260,6 +1350,21 @@ def yayinci_cikar(ad):
     if slug not in mevcut:
         raise AyarHatasi(f"'{slug}' listede yok.")
     return ayarlari_kaydet(yayincilar=[y for y in mevcut if y != slug])
+
+
+def sinirlar_oku():
+    """-> {'acik': bool}. Kapalıyken (varsayılan) saatlik/günlük indirme, tarama ve önizleme veri sınırları uygulanmaz."""
+    from . import sinirlar
+    return {"acik": sinirlar.acik()}
+
+
+def sinirlar_ayarla(acik):
+    """config.yaml `sinirlar.acik` yazar; çalışan süreçler yeniden başlamadan görür. -> {'acik': bool}"""
+    from . import sinirlar
+    try:
+        return {"acik": sinirlar.ayarla(bool(acik))}
+    except OSError as e:
+        raise ServisHatasi("config.yaml yazılamadı.", str(e))
 
 
 def dataclass_sozluk(x):
@@ -1404,9 +1509,36 @@ def tunel_durdur(zaman_asimi=30):
 
 
 def tunel_yeniden_ac():
-    """Çalışan tutucuya tüneli yeniden açtırır (SIGUSR1). Çalışmıyorsa DinleyiciHatasi."""
+    """Çalışan tutucuya 'sağlayıcıyı yeniden seç / tüneli yeniden aç' ister (SIGUSR1 ya da bayrak dosyası; süreçler arası).
+    Dönüş: {"ok": True} | {"ok": False, "neden": "tutucu yok"}. (Adres değişebilir; tunel_durum()'dan izle.)"""
     if not tunel_mod.tutucu_yeniden_ac():
-        raise DinleyiciHatasi("Tünel tutucu çalışmıyor.")
+        return {"ok": False, "neden": "tutucu yok"}
+    return {"ok": True, "neden": ""}
+
+
+def kick_anahtar_dogrula(client_id, client_secret):
+    """Kick uygulama anahtarını id.kick.com/oauth/token (client_credentials) ile dener; proxy ayarı ag.py'den, zaman aşımı 10 sn.
+    Anahtarlar loglanmaz/yazılmaz. -> {"ok": bool, "neden": str}"""
+    client_id, client_secret = (client_id or "").strip(), (client_secret or "").strip()
+    if not client_id or not client_secret:
+        return {"ok": False, "neden": "Client ID ve Client Secret boş olamaz."}
+    try:
+        r = _oturum().post("https://id.kick.com/oauth/token", data={
+            "grant_type": "client_credentials", "client_id": client_id, "client_secret": client_secret}, timeout=10)
+    except requests.Timeout:
+        return {"ok": False, "neden": "Bağlantı zaman aşımına uğradı (10 sn)."}
+    except requests.RequestException as e:
+        return {"ok": False, "neden": f"Kick'e ulaşılamadı ({type(e).__name__})."}
+    if r.status_code == 200:
+        try:
+            if r.json().get("access_token"):
+                return {"ok": True, "neden": ""}
+        except ValueError:
+            pass
+        return {"ok": False, "neden": "Kick beklenmeyen yanıt verdi."}
+    if r.status_code in (400, 401, 403):
+        return {"ok": False, "neden": "Anahtarlar Kick tarafından reddedildi (ID/Secret yanlış)."}
+    return {"ok": False, "neden": f"Kick HTTP {r.status_code} döndü."}
 
 
 def tunel_durum():
@@ -2146,9 +2278,9 @@ def onizleme_detay_acik(kanal):
     return _oz.detay_acik(kanal)
 
 
-def onizleme_adresi(kanal, zorla=False, kalite=1080):
+def onizleme_adresi(kanal, zorla=False):
     """zorla=True: detay_video=False iken de adres verir (tek seferlik [Videoyu aç]); kapali=True ya da günlük sınır doluysa yine vermez."""
-    return _oz.adresi(kanal, zorla, kalite)
+    return _oz.adresi(kanal, zorla)
 
 
 def onizleme_mpv_secenekleri():
@@ -2211,3 +2343,14 @@ def onizleme_bayt_bildir(kanal, bayt):
 def onizleme_sahte_canli(sluglar):
     """Yalnız sahte modda: hangi kanallar canlı sayılsın (None = hepsi)."""
     _oz.sahte_canli_ayarla(sluglar)
+
+
+# ---------------------------------------------------------------- bağlantı (HEDEF E) + geçmiş yayınlar (HEDEF B) — servis_ek.py
+from .servis_ek import (baglanti_durumu, sabit_adres_kur, sabit_adrese_gec, sabit_adres_durumu, chat_bosluklari, ngrok_anahtari_kaydet, ngrok_anahtari_var_mi,  # noqa: E402,F401
+                        gecmis_servislerini_baslat)
+from .gecmis import api as gecmis_api  # noqa: E402,F401
+
+
+# ---------------------------------------------------------------- Kick hesabı / kurulum sihirbazı / Tailscale / sınırlar — servis_kurulum.py
+from .servis_kurulum import (kick_hesap_durumu, kick_bagla_baslat, kick_bagla_iptal, kick_baglanti_kes, kick_anahtar_kaydet, kick_kurulum_denetle,  # noqa: E402,F401
+                             tailscale_durumu, tailscale_kur, tailscale_giris_baslat, tailscale_funnel_ac, tailscale_sec)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Olay Anı masaüstü arayüzü. Çalıştır: .venv/bin/python uygulama.py  [--tepside] [--taklit]"""
+"""Olay Anı masaüstü arayüzü. Çalıştır: python uygulama.py  [--tepside] [--taklit]"""
 import os
 import sys
 

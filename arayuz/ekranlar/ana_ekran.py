@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushBu
 from ..ortak import tema as T
 from ..ortak import bicim as B
 from ..ortak.bilesenler import Ayirac, Dugme, Elide, Kart, Rozet, SayacKutusu, etiket, ikon_etiketi
-from ..ortak.bekci_bandi import BekciBandi
+from ..ortak.bekci_bandi import BekciBandi, bekci_al
 from ..ortak.kuyruk_karti import KuyrukKarti
 from ..ortak.onizleme_kopru import kopru as _kopru
 from ..ortak.kartlar import MiniOlayKarti, Sayfa, YayinciKarti, bolum_basligi
@@ -41,9 +41,10 @@ class AnaEkran(Sayfa):
         self.kartlar = {}; self._gorulen_olaylar = None; self._sutun = 0
         self._serit_kur(); self._kuyruk_kur(); self._yayincilar_kur(); self._anlar_kur(); self.kok.addStretch(1)
         d = depo; self.kopru = _kopru(depo); self.kopru.pencere_izle(pencere)       # kart karesi: pencere gizli/küçükken servis 60 sn'ye düşer
-        self.bekci = BekciBandi(self.kopru); self.kok.insertWidget(0, self.bekci)      # bellek bekçisi bandı (§15)
+        self.bekci = bekci_al(pencere, self.kopru)
+        if self.bekci is None: self.bekci = BekciBandi(self.kopru); self.kok.insertWidget(0, self.bekci)      # bellek bekçisi bandı (§15)
         self.kopru.bekci_degisti.connect(lambda *_: self._yaz())
-        self.kopru.aktif_degisti.connect(lambda a: a and self._kareleri_sor()); self.kopru.ayar_degisti.connect(lambda *_: self._yaz())
+        self.kopru.aktif_degisti.connect(lambda a: a and self._kareleri_sor()); self.kopru.gorunur_degisti.connect(lambda g: g and self._kareleri_sor()); self.kopru.ayar_degisti.connect(lambda *_: self._yaz())
         d.durum_degisti.connect(self._yaz); d.istatistik_degisti.connect(self._yaz); d.yayin_degisti.connect(self._yaz)
         d.yayincilar_degisti.connect(self._kartlari_kur); d.olaylar_degisti.connect(self._anlari_yaz)
         self.sinif_degisti.connect(lambda s: (self._yerlestir(), self.kuyruk.sinif_ata(s)))
@@ -75,7 +76,7 @@ class AnaEkran(Sayfa):
         self.k_mesaj = SayacKutusu("Mesaj bugün", "…", ipucu="Bugün kaydedilen toplam mesaj (diskten).")
         self.k_dk = SayacKutusu("Mesaj/dk", "…", ipucu="Son 1 dakikada tüm yayıncılardan gelen mesaj.")
         self.k_an = SayacKutusu("Bugün an", "…", ipucu="Bugün yakalanan olay sayısı.")
-        self.k_tunel = SayacKutusu("Tünel", "…", ipucu="Kick'in mesaj gönderdiği adres.")
+        self.k_tunel = SayacKutusu("Bağlantı", "…", ipucu="Kick'in mesaj gönderdiği internet adresi (sabit ya da değişken).")
         self.k_dinlenen = SayacKutusu("Dinlenen", "…")
         self.hucreler = []; self.ayiraclar = []
         for w, tikla in ((self.k_mesaj, None), (self.k_dk, None), (self.k_an, lambda: self.pencere.gezin("olaylar")), (self.k_tunel, lambda: self.pencere._panel_ac("tunel")), (self.k_dinlenen, None)):
@@ -84,9 +85,8 @@ class AnaEkran(Sayfa):
         self._serit_yerlestir(False)
         # alt: açılış adımları / hata / kapalı notu
         self.alt_kutu = QFrame(); av = QVBoxLayout(self.alt_kutu); av.setContentsMargins(0, 0, 0, 0); av.setSpacing(6)
-        self.alt_et = QLabel(""); self.alt_et.setWordWrap(True); av.addWidget(self.alt_et); v.addWidget(self.alt_kutu); self.alt_kutu.hide()
-        # Dinleyici/istatistik şeridi ana ekranda gösterilmiyor.
-        self.serit.hide()
+        self.alt_et = QLabel(""); self.alt_et.setWordWrap(True); av.addWidget(self.alt_et); self.alt_et.setAlignment(Qt.AlignLeft | Qt.AlignVCenter); v.addWidget(self.alt_kutu); self.alt_kutu.setFixedHeight(56)   # SABİT yükseklik: durum değişince içerik zıplamaz
+        self.kok.addWidget(self.serit)
 
     def _serit_yerlestir(self, dar):
         """Geniş: tek satır (dinleyici + sayaçlar). Dar (<760 px): dinleyici üstte, sayaçlar 2 sütun, ayraçlar yok."""
@@ -200,28 +200,32 @@ class AnaEkran(Sayfa):
             else: self.k_dk.ayarla(B.sayi(g.dakika_toplam_mesaj), f"{tum} yayıncıda" if g.dakika_toplam_mesaj else "yayıncılar şu an sessiz")
             ol = d.bugun_olaylar(); ger = sum(1 for o in ol if o.etiket == "gercek"); sah = sum(1 for o in ol if o.etiket == "sahte"); et = len(ol) - ger - sah
             self.k_an.ayarla(B.sayi(max(g.bugun_an_sayisi, len(ol))), f"{ger} gerçek · {sah} sahte · {et} etiketsiz", "sari")
-        tn, ad_ = du.tunel, du.adres
-        if ad_ and ad_.degisti: self.k_tunel.ayarla("Adres değişti", "Kick'e yeni adresi girmelisin", "uyari")
+        tn, ad_ = du.tunel, du.adres; bg = getattr(self.pencere, "_bag", None) or {}
+        sag = {"posta": "Sabit adres", "ngrok": "ngrok", "cloudflared": "Geçici adres"}.get(bg.get("saglayici") or (getattr(tn, "saglayici", None) if tn else None), "")
+        sabit = bool(bg["sabit_mi"]) if "sabit_mi" in bg else sag in ("ngrok", "Sabit adres")
+        if (ad_ and ad_.degisti and sag != "Sabit adres") or bg.get("panelde_guncelle"): self.k_tunel.ayarla("Adres değişti", "Kick panelinde güncelle", "uyari")
         elif tn and tn.durum == "calisiyor":
-            sh = tn.son_saglik; self.k_tunel.ayarla("Açık", ("adres ✓ · " if ad_ and ad_.onaylandi_mi else "") + (f"son test {B.goreli(sh.zaman)}" + (" ok" if sh.basarili else " başarısız") if sh else "test bekleniyor"))
+            sh = tn.son_saglik
+            if sag: self.k_tunel.ayarla("Açık", f"{sag} · " + ("adres sabit" if sabit else "adres değişebilir"), "normal" if sabit else "uyari")
+            else: self.k_tunel.ayarla("Açık", ("adres ✓ · " if ad_ and ad_.onaylandi_mi else "") + (f"son test {B.goreli(sh.zaman)}" + (" ok" if sh.basarili else " başarısız") if sh else "test bekleniyor"))
         elif tn and tn.durum in ("aciliyor", "yeniden_aciliyor"): self.k_tunel.ayarla("Açılıyor…", "adres hazırlanıyor")
-        elif tn and tn.durum == "hata": self.k_tunel.ayarla("Hata", (tn.hata_mesaji or "Tünel açılamadı")[:40], "hata")
-        else: self.k_tunel.ayarla("Kapalı", "Tünel kapalı", "uyari")
+        elif tn and tn.durum == "hata": self.k_tunel.ayarla("Hata", (tn.hata_mesaji or "Bağlantı açılamadı")[:40], "hata")
+        else: self.k_tunel.ayarla("Kapalı", "Bağlantı kapalı", "uyari")
         canli = [y for y in du.yayincilar if y.canli]
         self.k_dinlenen.ayarla(f"{len(du.yayincilar)}/{len(d.yayincilar)}" if d.yayincilar else "0/0", "yayıncı dinleniyor" if ds == "calisiyor" else "Dinleyici kapalı")
         genis = self.sinif == "L" and not self._serit_dar; self.hucreler[-1].setVisible(genis); self.ayirac_son.setVisible(genis)
         # alt kutu
-        self.alt_kutu.hide()
+        self.alt_et.setText(""); self.alt_et.setStyleSheet(""); self.alt_et.setToolTip("")
         if ds == "kapali":
-            self.alt_et.setText("Kapalıyken gelen mesajlar kaydedilmez."); self.alt_et.setStyleSheet(f"color:{T.YAZI2}; font-size:12px;"); self.alt_kutu.show()
+            self.alt_et.setText("Kapalıyken gelen mesajlar kaydedilmez."); self.alt_et.setStyleSheet(f"color:{T.YAZI2}; font-size:12px;")
         elif ds == "aciliyor":
             sira = ["tunel", "abonelik", "dinleme"]; a = sira.index(du.adim) if du.adim in sira else 0
             t = "   ".join(("✓ " if i < a else ("◔ " if i == a else "○ ")) + n for i, n in enumerate(("Tünel", "Kick aboneliği", "Dinleme")))
-            self.alt_et.setText(t); self.alt_et.setStyleSheet(f"color:{T.BILGI}; font-size:13px; font-weight:600;"); self.alt_kutu.show()
+            self.alt_et.setText(t); self.alt_et.setStyleSheet(f"color:{T.BILGI}; font-size:13px; font-weight:600;")
         elif ds == "hata":
             m = (du.hata_mesaji or du.mesaj) + (f"  Kendiliğinden yeniden deneniyor ({du.yeniden_deneme_sn} sn sonra)." if du.yeniden_deneme_sn else "")
-            self.alt_et.setText(m); self.alt_et.setStyleSheet(f"color:{T.HATA_YAZI}; background:{T.HATA_ZEMIN}; border:1px solid {T.HATA_CERCEVE}; border-radius:8px; padding:10px 12px; font-size:13px;"); self.alt_kutu.show()
+            self.alt_et.setText(m); self.alt_et.setStyleSheet(f"color:{T.HATA_YAZI}; background:{T.HATA_ZEMIN}; border:1px solid {T.HATA_CERCEVE}; border-radius:8px; padding:6px 12px; font-size:13px;"); self.alt_et.setToolTip(m)
         elif ds == "yanit_vermiyor":
-            self.alt_et.setText(du.mesaj); self.alt_et.setStyleSheet(f"color:{T.UYARI}; font-size:12px;"); self.alt_kutu.show()
+            self.alt_et.setText(du.mesaj); self.alt_et.setStyleSheet(f"color:{T.UYARI}; font-size:12px;")
         self.sag_et.setText(f"{len(d.yayincilar)} yayıncı · {sum(1 for a in d.yayincilar if d.canli_mi(a))} canlı")
         for k in self.kartlar.values(): k.guncelle()

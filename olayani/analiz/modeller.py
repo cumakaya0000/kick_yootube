@@ -1,6 +1,6 @@
 """Yerel model/araç kurulumu: kaldığı yerden devam eden (HTTP Range), hız sınırlı, kesit indirirken duraklayan indirici.
 Hedef: data/modeller/ (git dışı). İki kez çalıştırınca hiçbir şey yeniden inmez (.tamam işareti, ağ yok).
-Proxy: olayani.ag.proxy_adresi() (config.yaml ag:). Düşük öncelik: nice 19 + ionice idle (dusuk_oncelik)."""
+Proxy: olayani.ag.proxy_adresi() (config.yaml ag:). Düşük öncelik: düşük öncelik (dusuk_oncelik)."""
 import hashlib
 import json
 import os
@@ -12,12 +12,17 @@ from pathlib import Path
 import requests
 
 from .. import ag
-from .. import oncelik
 from ..kick_api import KOK, ayar_oku
 
 HF = "https://huggingface.co"
 LLAMA_SURUM = "b12738"
-LLAMA_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_SURUM}/llama-{LLAMA_SURUM}-bin-ubuntu-vulkan-x64.tar.gz"
+_LLAMA_TABAN = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_SURUM}/"
+LLAMA_WIN = (_LLAMA_TABAN + f"llama-{LLAMA_SURUM}-bin-win-vulkan-x64.zip", 39109411,
+             "63db8a875d2e15114255061e4d758a27d706ef8c1449f9780d9f52495cd52405")
+LLAMA_LINUX = (_LLAMA_TABAN + f"llama-{LLAMA_SURUM}-bin-ubuntu-vulkan-x64.tar.gz", 37116706,
+               "9f1903a47cad278ed1d52c601ce781ac75dcbea3a85de2fa1453561f6449e082")
+LLAMA_URL = (LLAMA_WIN if sys.platform.startswith("win") else LLAMA_LINUX)[0]
+LLAMA_ARSIV_UZANTI = ".zip" if sys.platform.startswith("win") else ".tar.gz"
 
 # ad -> [(url, hedef_göreli, boyut|None, sha256|None)]
 _WH = "deepdml/faster-whisper-large-v3-turbo-ct2"
@@ -29,7 +34,11 @@ KAYNAKLAR = {
     "gemma": [(f"{HF}/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf",
                "gemma-3-4b-it/google_gemma-3-4b-it-Q4_K_M.gguf", 2489758112,
                "4996030242583a40aa151ff93f49ed787ac8c25e4120c3ae4588b2e2a7d1ae94")],
-    "llama_cpp": [(LLAMA_URL, f"llama.cpp/llama-{LLAMA_SURUM}-vulkan.tar.gz", 37116706, None)],
+    "gemma_gorsel": [(f"{HF}/ggml-org/gemma-3-4b-it-GGUF/resolve/main/mmproj-model-f16.gguf",
+                      "gemma-3-4b-it/mmproj-model-f16.gguf", 851251104,
+                      "8c0fb064b019a6972856aaae2c7e4792858af3ca4561be2dbf649123ba6c40cb")],
+    "llama_cpp": [((LLAMA_WIN if sys.platform.startswith("win") else LLAMA_LINUX)[0], f"llama.cpp/llama-{LLAMA_SURUM}-vulkan{LLAMA_ARSIV_UZANTI}",
+                   (LLAMA_WIN if sys.platform.startswith("win") else LLAMA_LINUX)[1], (LLAMA_WIN if sys.platform.startswith("win") else LLAMA_LINUX)[2])],
 }
 PIP_PAKETLER = ["faster-whisper", "nvidia-cublas-cu12", "nvidia-cudnn-cu12"]
 VARSAYILAN = {"dizin": "data/modeller", "indirme_hiz_kbs": 600, "kesitte_duraklat": True}
@@ -54,8 +63,9 @@ def dizin():
 
 
 def dusuk_oncelik():
-    """Desteklenen sistemlerde düşük öncelik uygular; Windows'ta sessizce atlar."""
-    return oncelik.surec_dusur(19)
+    """Bu süreci düşük öncelikli (nice 19 + disk idle; Windows BELOW_NORMAL) yapar."""
+    from .. import sistem
+    sistem.surec_dusur(19)
 
 
 def kesit_indiriyor_mu():
@@ -190,21 +200,40 @@ def yol(ad):
     if ad == "gemma":
         p = d / "gemma-3-4b-it" / "google_gemma-3-4b-it-Q4_K_M.gguf"
         return p if tamam_mi(p) else None
+    if ad == "gemma_gorsel":
+        p = d / "gemma-3-4b-it" / "mmproj-model-f16.gguf"
+        return p if tamam_mi(p) else None
     if ad == "llama_cpp":
-        for p in (d / "llama.cpp" / "bin").glob("**/llama-server"):
+        for p in (d / "llama.cpp" / "bin").glob("**/llama-server.exe" if sys.platform.startswith("win") else "**/llama-server"):
             return p.parent
         return None
 
 
+def _zip_guvenli_ac(arsiv, hedef):
+    """Yol kaçağı denetimli zip açma: mutlak yol, '..' ya da sürücü harfi içeren üye varsa hiçbir şey açılmaz."""
+    import zipfile
+    hedef = Path(hedef).resolve()
+    with zipfile.ZipFile(arsiv) as z:
+        for ad in z.namelist():
+            if ad.startswith(("/", "\\")) or ".." in Path(ad.replace("\\", "/")).parts or (len(ad) > 1 and ad[1] == ":"):
+                raise IndirmeHatasi("Arşiv güvenli değil (yol kaçağı).")
+            if hedef not in (hedef / ad).resolve().parents and (hedef / ad).resolve() != hedef:
+                raise IndirmeHatasi("Arşiv güvenli değil (yol kaçağı).")
+        z.extractall(hedef)
+
+
 def llama_ac():
-    """llama.cpp tar.gz -> data/modeller/llama.cpp/bin (bir kez)."""
+    """llama.cpp arşivi (Linux tar.gz / Windows zip) -> data/modeller/llama.cpp/bin (bir kez)."""
     d = dizin() / "llama.cpp"
-    tar = d / f"llama-{LLAMA_SURUM}-vulkan.tar.gz"
+    arsiv = d / f"llama-{LLAMA_SURUM}-vulkan{LLAMA_ARSIV_UZANTI}"
     hedef = d / "bin"
-    if yol("llama_cpp") or not tar.exists():
+    if yol("llama_cpp") or not arsiv.exists():
         return
     hedef.mkdir(exist_ok=True)
-    subprocess.run(["tar", "-xzf", str(tar), "-C", str(hedef)], check=True)
+    if arsiv.suffix == ".zip":
+        _zip_guvenli_ac(arsiv, hedef)
+    else:
+        subprocess.run(["tar", "-xzf", str(arsiv), "-C", str(hedef)], check=True)
 
 
 def pip_ortami():
@@ -242,7 +271,7 @@ def pip_kur(log=print):
     return "kuruldu"
 
 
-def hepsini_kur(log=print, pip=True, ogeler=("llama_cpp", "whisper", "gemma")):
+def hepsini_kur(log=print, pip=True, ogeler=("llama_cpp", "whisper", "gemma", "gemma_gorsel")):
     dusuk_oncelik()
     sonuc = {}
     if pip:
@@ -256,5 +285,5 @@ def hepsini_kur(log=print, pip=True, ogeler=("llama_cpp", "whisper", "gemma")):
 def durum():
     """-> {'pip': bool, 'whisper': bool, 'gemma': bool, 'llama_cpp': bool, 'dizin': str} (ağ yok)."""
     k = subprocess.run([sys.executable, "-c", "import faster_whisper, ctranslate2"], capture_output=True).returncode == 0
-    return {"pip": k, "whisper": bool(yol("whisper")), "gemma": bool(yol("gemma")), "llama_cpp": bool(yol("llama_cpp")),
+    return {"pip": k, "whisper": bool(yol("whisper")), "gemma": bool(yol("gemma")), "gemma_gorsel": bool(yol("gemma_gorsel")), "llama_cpp": bool(yol("llama_cpp")),
             "dizin": str(dizin())}

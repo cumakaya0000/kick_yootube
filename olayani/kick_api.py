@@ -22,7 +22,11 @@ def ayar_oku():
 
 def env_oku():
     degerler = {}
-    for satir in (KOK / ".env").read_text(encoding="utf-8").splitlines():
+    try:
+        satirlar = (KOK / ".env").read_text(encoding="utf-8").splitlines()
+    except OSError:          # .env yoksa anahtarlar keyring/ortamdan gelir
+        satirlar = []
+    for satir in satirlar:
         satir = satir.strip()
         if satir and not satir.startswith("#") and "=" in satir:
             k, v = satir.split("=", 1)
@@ -36,6 +40,11 @@ class KickAPI:
         env = env_oku()
         self.client_id = env.get("KICK_CLIENT_ID") or os.environ.get("KICK_CLIENT_ID")
         self.client_secret = env.get("KICK_CLIENT_SECRET") or os.environ.get("KICK_CLIENT_SECRET")
+        if not self.client_id or not self.client_secret:     # sihirbazın anahtar deposuna (keyring) yazdıkları
+            from . import sistem
+            k_id, k_gizli = sistem.kick_kimligi()
+            self.client_id = self.client_id or k_id
+            self.client_secret = self.client_secret or k_gizli
         if not self.client_id or not self.client_secret:
             raise SystemExit(".env içinde KICK_CLIENT_ID / KICK_CLIENT_SECRET boş.")
         self.s = _ag.oturum()   # proxy adresi her istekte tazelenir (IP değişirse kopmaz)
