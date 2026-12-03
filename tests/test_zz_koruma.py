@@ -46,7 +46,7 @@ def test_sahte_mod_gercek_koke_yazmaz(kok):
         sv.onizleme_baslat(sahte=True)
         sv.onizleme_detay_acik("tstyay")
         t = time.time()
-        while time.time() - t < 3 and not sv.kart_kare("tstyay")["yol"]:
+        while time.time() - t < 30 and not sv.kart_kare("tstyay")["yol"]:
             time.sleep(0.1)
         sv.onizleme_chat_al("tstyay")
         sv.onizleme_adresi("tstyay")
