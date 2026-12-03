@@ -58,8 +58,11 @@ def test_tumunu_kapat_sirasi(monkeypatch):
     monkeypatch.setattr(servis.sistem, "surec_sonlandir_sonuc", lambda p, *a: sira.append(p) or "tamam")
     monkeypatch.setattr(api, "motor_durdur", lambda *_: sira.append("kesit") or True)
     monkeypatch.setattr(tunel_servisi, "tutucu_durdur", lambda *_: (_ for _ in ()).throw(OSError("x")))
+    from olayani.tailscale import yonetici
+    monkeypatch.setattr(yonetici, "daemon_durdur", lambda: sira.append("tailscale") or True)
     r = servis.tumunu_kapat()
-    assert sira == ["dinleyici", 4242, "kesit"] and r == {"dinleyici": True, "analiz": True, "kesit": True, "tunel": False}
+    assert sira == ["dinleyici", 4242, "kesit", "tailscale"]
+    assert r == {"dinleyici": True, "analiz": True, "kesit": True, "tunel": False, "tailscale": True}
 
 
 def test_bos_bellek_bitince_ffmpeg_durdurulur(monkeypatch):

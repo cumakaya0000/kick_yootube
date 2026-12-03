@@ -8,7 +8,8 @@ GERCEK = Path(__file__).resolve().parent.parent
 
 def test_gercek_proje_degismedi(gercek_baslangic):
     cfg = GERCEK / "config.yaml"
-    assert hashlib.sha256(cfg.read_bytes()).hexdigest() == gercek_baslangic["config"], "config.yaml değişmiş!"
+    simdi = hashlib.sha256(cfg.read_bytes()).hexdigest() if cfg.exists() else None       # temiz depoda config.yaml yok
+    assert simdi == gercek_baslangic["config"], "config.yaml değişmiş!"
     for kok in (GERCEK / "data", GERCEK / "output", GERCEK / "logs"):
         if kok.exists():
             kirli = [p for p in kok.rglob("*") if p.name.lower().startswith("tst") or "_tstyay_" in p.name or "tstyay" in p.parent.name]
@@ -60,7 +61,6 @@ def test_sahte_mod_gercek_koke_yazmaz(kok):
     assert not (GERCEK / "config.yaml.tmp").exists()
     sonra = koruma_yardim.onizleme_ozeti(GERCEK)
     assert sonra["kesin"] == once["kesin"] and sonra["tst"] == once["tst"]
-    assert hashlib.sha256((GERCEK / "config.yaml").read_bytes()).hexdigest() != ""
 
 
 def test_servis_testleri_gercek_loglara_satir_eklemedi(gercek_baslangic):

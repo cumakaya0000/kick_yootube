@@ -42,6 +42,9 @@ def cli(*arg, zaman=30):
         r = subprocess.run(cli_komut(*arg), capture_output=True, text=True, timeout=zaman,
                            env=_proxy_ortami(os.environ, ag.proxy_adresi()), **_bayrak())
         return r.returncode, (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired as e:
+        c = b"".join(x if isinstance(x, bytes) else (x or "").encode() for x in (e.stdout, e.stderr))
+        return 124, c.decode("utf-8", "replace") or "Tailscale zamanında yanıt vermedi."
     except (OSError, subprocess.SubprocessError) as e:
         return 127, str(e)
 
@@ -71,6 +74,17 @@ def daemon_baslat():
     return False
 
 
+def daemon_durdur():
+    """Program tamamen kapanınca bizim (klasörümüzdeki) tailscaled da kapanır. Windows'ta sistem servisi: dokunulmaz. -> bool"""
+    if sistem.WINDOWS:
+        return True
+    for pid in sistem.surec_pidleri():
+        k = sistem.surec_komut(pid) or []
+        if k and os.path.basename(str(k[0])) == "tailscaled" and "--socket=" + soket() in [str(a) for a in k]:
+            sistem.surec_sonlandir_sonuc(pid)
+    return True
+
+
 def durum_json():
     k, c = cli("status", "--json", zaman=10)
     try:
@@ -80,13 +94,17 @@ def durum_json():
 
 
 def bilgi():
-    """-> {'arka_uc','giris_url','dns','adres'} (durum yoksa arka_uc=None)."""
+    """-> {'arka_uc','giris_url','dns','adres','funnel_izni','izin_url'} (durum yoksa arka_uc=None)."""
     j = durum_json()
     if j is None:
-        return {"arka_uc": None, "giris_url": "", "dns": "", "adres": ""}
-    dns = ((j.get("Self") or {}).get("DNSName") or "").rstrip(".")
+        return {"arka_uc": None, "giris_url": "", "dns": "", "adres": "", "funnel_izni": False, "izin_url": ""}
+    s = j.get("Self") or {}
+    dns = (s.get("DNSName") or "").rstrip(".")
+    yetki = set(s.get("CapMap") or {}) | set(s.get("Capabilities") or [])
     return {"arka_uc": j.get("BackendState"), "giris_url": j.get("AuthURL") or "", "dns": dns,
-            "adres": ("https://" + dns) if dns else ""}
+            "adres": ("https://" + dns) if dns else "",
+            "funnel_izni": any("funnel" in y for y in yetki) and ("https" in yetki or bool(j.get("CertDomains"))),       # ikisi de Tailscale hesabında tek onay sayfasından açılır
+            "izin_url": f"https://login.tailscale.com/f/funnel?node={s['ID']}" if s.get("ID") else ""}
 
 
 def giris_baslat(bekle=25):
@@ -128,17 +146,22 @@ def funnel_yollari():
 
 
 def funnel_ac():
-    """Yalnız /kick/webhook yolunu açar; başka yol varsa sıfırlayıp yeniden kurar. -> {'ok','neden','baglanti'}"""
+    """Yalnız /kick/webhook yolunu açar; başka yol varsa sıfırlayıp yeniden kurar. -> {'ok','neden','baglanti','izin_gerekli'}
+    Hesapta izin yoksa CLI onay beklerken takılır: önce izne bakılır, yoksa onay sayfasının adresi hemen döner."""
     y = funnel_yollari()
     if y == [YOL]:
-        return {"ok": True, "neden": "", "baglanti": ""}
+        return {"ok": True, "neden": "", "baglanti": "", "izin_gerekli": False}
+    b = bilgi()
+    if b["arka_uc"] == "Running" and not b.get("funnel_izni") and b.get("izin_url"):
+        return {"ok": False, "neden": "Tailscale hesabında izin vermen gerekiyor.", "baglanti": b["izin_url"], "izin_gerekli": True}
     if y:
         cli("funnel", "reset")
     k, c = cli("funnel", "--bg", "--set-path=" + YOL, HEDEF, zaman=60)
     if k != 0:
         u = URL_RE.search(c or "")
-        return {"ok": False, "neden": (c or "Funnel açılamadı").strip()[:300], "baglanti": u.group(0) if u else ""}
-    return {"ok": True, "neden": "", "baglanti": ""}
+        return {"ok": False, "neden": "Tailscale zamanında yanıt vermedi, tekrar dene." if k == 124 else (c or "Funnel açılamadı").strip()[:200],
+                "baglanti": u.group(0) if u else "", "izin_gerekli": bool(u)}
+    return {"ok": True, "neden": "", "baglanti": "", "izin_gerekli": False}
 
 
 def funnel_kapat():

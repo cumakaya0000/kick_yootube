@@ -178,3 +178,28 @@ def test_llama_secimi_ve_zip_kacagi(tmp_path, monkeypatch):
         f.writestr("llama-server.exe", "x")
     m._zip_guvenli_ac(z2, tmp_path / "bin2")
     assert (tmp_path / "bin2" / "llama-server.exe").exists()
+
+
+def test_funnel_izin_yoksa_onay_sayfasi_hemen_doner(monkeypatch):
+    """3 Aralık: CLI onay beklerken 60 sn takılıyordu; artık komut hiç çalıştırılmadan onay adresi döner."""
+    from olayani.tailscale import yonetici as y
+    cagri = []
+    durum = {"BackendState": "Running", "Self": {"DNSName": "m.x.ts.net.", "ID": "nABC", "CapMap": {"https://tailscale.com/cap/is-admin": None}}}
+    monkeypatch.setattr(y, "durum_json", lambda: durum)
+    monkeypatch.setattr(y, "funnel_yollari", lambda: [])
+    monkeypatch.setattr(y, "cli", lambda *a, **k: (cagri.append(a), (0, ""))[1])
+    r = y.funnel_ac()
+    assert not r["ok"] and r["izin_gerekli"] and r["baglanti"] == "https://login.tailscale.com/f/funnel?node=nABC" and not cagri
+    durum["Self"]["CapMap"].update({"funnel": None, "https": None})
+    assert y.funnel_ac()["ok"] and cagri[0][0] == "funnel"
+
+
+def test_cli_zaman_asimi_ham_hata_gostermez(monkeypatch):
+    import subprocess as sp
+    from olayani.tailscale import yonetici as y
+
+    def patla(*a, **k):
+        raise sp.TimeoutExpired(a[0], 60, output=b"To enable, visit: https://login.tailscale.com/f/funnel?node=x")
+    monkeypatch.setattr(y.subprocess, "run", patla)
+    k, c = y.cli("funnel")
+    assert k == 124 and "timed out" not in c and "login.tailscale.com" in c

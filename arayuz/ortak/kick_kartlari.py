@@ -51,7 +51,7 @@ def hata_cumlesi(e):
     ad = type(e).__name__
     if "Timeout" in ad or "Connection" in ad or "Ag" in ad:
         return "İnternete ulaşılamadı. Bağlantını (ya da proxy ayarını) denetleyip tekrar dene."
-    return f"Beklenmeyen bir sorun oldu ({ad}). Tekrar dene; sürerse Hakkında bölümündeki kayıt dosyasına bak."
+    return f"Beklenmeyen bir sorun oldu ({ad}). Tekrar dene; sürerse Ayarlar → Kayıt bölümüne bak."
 
 
 def tarayici_ac(url):
@@ -111,15 +111,20 @@ class AdimSatiri(QFrame):
         else:
             self.cubuk.show()
             self.cubuk.ata(yuzde)
+        self.setProperty("durum", durum)
+        self._cb = [e[1] for e in eylemler]
+        anahtar = [(e[0], e[2], e[3] if len(e) > 3 else None) for e in eylemler]
+        if anahtar == getattr(self, "_anahtar", None):      # aynı düğmeler: yeniden yaratılmaz (göz kırpma / kaçan tıklama yok)
+            return self
+        self._anahtar = anahtar
         temizle(self.eylem_yer)
         self._eylemler = []
-        for (m, cb, tur, *ik) in eylemler:
+        for i, (m, _cb, tur, *ik) in enumerate(eylemler):
             d = dugme_kilitle(Dugme(m, tur, ik[0] if ik else None, 36))
-            d.clicked.connect(cb)
+            d.clicked.connect(lambda _=False, i=i: self._cb[i]() if i < len(self._cb) else None)
             self.eylem_yer.addWidget(d)
             self._eylemler.append(d)
         self.eylem_yer.addStretch(1)
-        self.setProperty("durum", durum)
         return self
 
     def eylem(self, i=0):
@@ -530,6 +535,11 @@ class TailscaleKarti(AyarBolumu):
         self._kullaniyor = False
         self._funnel_mesaj = ""
         self._funnel_link = ""
+        self._oto = False                        # "Aç" denince: izin → funnel → dışarıdan deneme → kullan kendiliğinden ilerler
+        self._oto_t0 = 0.0
+        self._izin_bekle = False
+        self._funnel_suruyor = False
+        self._oto_deneme = 0
         self._ilk_mesaj = None                   # None: bekleme yok | False: bekleniyor | True: geldi
         self._ilk_t0 = 0.0
         # kota kısayolu
@@ -659,12 +669,13 @@ class TailscaleKarti(AyarBolumu):
         elif giris != "tamam":
             self.satirlar[2].ayarla("eksik", "3 · Funnel izni", "Girişten sonra açılır.")
         else:
-            ey = [("Funnel'ı aç", self._funnel, "birincil", "zap")]
+            ey = [] if self._funnel_suruyor else [("Yeniden dene" if self._izin_bekle else "Funnel'ı aç", self._funnel, "birincil", "zap")]
             if self._funnel_link:
                 ey.append(("İzin sayfasını aç", lambda: tarayici_ac(self._funnel_link), "ikincil", "external-link"))
                 ey.append(("Bağlantıyı kopyala", _kopyala_dugmesi(self._funnel_link, self._toast), "ikincil", "copy"))
-            self.satirlar[2].ayarla("hata" if self._funnel_mesaj else "eksik", "3 · Funnel iznini aç",
-                                    self._funnel_mesaj or "Tailscale hesabında Funnel'a izin vermen gerekir (ücretsiz, bir kez). 'Funnel'ı aç'a bas; izin yoksa açılan sayfada onayla ve tekrar dene.", "", ey)
+            bek = self._izin_bekle or self._funnel_suruyor
+            self.satirlar[2].ayarla("bekliyor" if bek else ("hata" if self._funnel_mesaj else "eksik"), "3 · Funnel iznini aç",
+                                    self._funnel_mesaj or ("Açılıyor…" if self._funnel_suruyor else "'Funnel'ı aç'a bas. İzin gerekirse Tailscale sayfası açılır, orada 'Enable' düğmesine bir kez basarsın; gerisini program yapar."), "", ey)
         # 4 dışarıdan
         if self._saglik == "alici_var":
             self.satirlar[3].ayarla("tamam", "4 · Adres dışarıdan çalışıyor", "İnternetten gelen deneme istediği dinleyiciye ulaştı.")
@@ -694,7 +705,10 @@ class TailscaleKarti(AyarBolumu):
         else:
             self.sonuc_kutu.hide()
         # zamanlayıcı: yalnız bir şey sürerken
-        suruyor = bool(self._kuruyor or kur.get("calisiyor") or self._giris_bekliyor or (kurulu and giris != "tamam"))
+        if self._oto and (secili or time.time() - self._oto_t0 > 900):
+            self._oto = self._izin_bekle = False
+        self._oto_ilerle(d, funnel, secili)
+        suruyor = bool((self._oto and not secili) or self._kuruyor or kur.get("calisiyor") or self._giris_bekliyor or (kurulu and giris != "tamam"))
         if self._giris_bekliyor and giris == "tamam":
             self._giris_bekliyor = False
             self._toast("basari", "Tailscale girişi tamam", "")
@@ -752,24 +766,55 @@ class TailscaleKarti(AyarBolumu):
             self._t.start()
         D.arka(lambda: self._sv().tailscale_giris_baslat(), ok=ok, hata=lambda e: _gecerli(self) and self._hata(hata_cumlesi(e)))
 
-    def _funnel(self):
+    def _funnel(self, *_, sessiz=False):
+        if self._funnel_suruyor:
+            return
         self._hata("")
-        self._funnel_mesaj, self._funnel_link = "", ""
+        self._funnel_mesaj, self._funnel_link, self._izin_bekle = "", "", False
+        self._funnel_suruyor = True
+        if not sessiz:
+            self._oto, self._oto_t0, self._oto_deneme = True, time.time(), 0
+        self._yaz(self._d)
 
         def ok(r):
+            self._funnel_suruyor = False
             if not _gecerli(self):
                 return
             r = r or {}
             if r.get("ok"):
-                self._toast("basari", "Funnel açıldı", "Şimdi dışarıdan dene.")
-            else:
-                self._funnel_mesaj = (r.get("neden") or "Funnel açılamadı.") + " Tailscale hesabında Funnel'a izin ver ve tekrar dene."
-                self._funnel_link = r.get("baglanti") or ""
-                if self._funnel_link:
+                self._toast("basari", "Funnel açıldı", "Adres dışarıdan deneniyor; bekle.")
+            elif r.get("baglanti"):                                 # izin sayfası: aç, onayı bekle, sonra kendiliğinden sür
+                self._izin_bekle = True
+                self._funnel_link = r["baglanti"]
+                self._funnel_mesaj = "Açılan Tailscale sayfasında 'Enable' düğmesine bas (bir kez). Onaylayınca gerisini program yapar; sayfa açılmadıysa aşağıdan aç."
+                if not sessiz:
                     tarayici_ac(self._funnel_link)
-            self.yenile()
+            else:
+                self._oto = False
+                self._funnel_mesaj = (r.get("neden") or "Funnel açılamadı.")
             self._yaz(self._d)
-        D.arka(lambda: _funnel_ac(self._sv()), ok=ok, hata=lambda e: _gecerli(self) and self._hata(hata_cumlesi(e)))
+            self.yenile()
+
+        def hata(e):
+            self._funnel_suruyor = self._oto = False
+            if _gecerli(self):
+                self._hata(hata_cumlesi(e))
+                self._yaz(self._d)
+        D.arka(lambda: _funnel_ac(self._sv()), ok=ok, hata=hata)
+
+    def _oto_ilerle(self, d, funnel, secili):
+        """'Funnel'ı aç' bir kez basılınca kalan adımlar kendiliğinden: izin geldi → funnel → dışarıdan deneme → kullan."""
+        if not self._oto or secili or self._funnel_suruyor or self._deniyor or self._kullaniyor:
+            return
+        if not funnel:
+            if self._izin_bekle and d.get("funnel_izni"):
+                QTimer.singleShot(0, lambda: _gecerli(self) and self._funnel(sessiz=True))
+        elif self._saglik == "alici_var":
+            QTimer.singleShot(0, lambda: _gecerli(self) and not self._kullaniyor and self._kullan())
+        elif self._oto_deneme < 40 and time.time() - getattr(self, "_son_oto", 0) > (0 if not self._oto_deneme else 8):     # sertifika/DNS ilk açılışta 1-2 dk sürebilir
+            self._son_oto = time.time()
+            self._oto_deneme += 1
+            QTimer.singleShot(0, lambda: _gecerli(self) and not self._deniyor and self._dene())
 
     def _dene(self):
         self._deniyor = True
@@ -797,7 +842,7 @@ class TailscaleKarti(AyarBolumu):
         self._yaz(self._d)
 
         def ok(r):
-            self._kullaniyor = False
+            self._kullaniyor = self._oto = False
             if not _gecerli(self):
                 return
             r = r or {}
@@ -818,7 +863,7 @@ class TailscaleKarti(AyarBolumu):
             self._ilk_mesaj_yokla()
 
         def hata(e):
-            self._kullaniyor = False
+            self._kullaniyor = self._oto = False
             if _gecerli(self):
                 self._hata(hata_cumlesi(e))
                 self._yaz(self._d)

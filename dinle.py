@@ -301,7 +301,12 @@ class Dinleyici:
         for slug, canli in self.canli.items():
             son = self.alici.son_mesaj.get(slug, self.baslangic)
             if canli and simdi - son > esik and simdi - self.baslangic > esik:
-                self.uyar_bir_kez(f"sessiz:{slug}:{int(son)}", f"{slug} canlı ama mesaj gelmiyor",
+                anahtar = f"sessiz:{slug}:{int(son)}"
+                if anahtar in self.uyarilan:            # aynı sessizlik için bir kez söylenir (her denetimde tekrar yok)
+                    continue
+                if getattr(self, "durum_tunel", None) not in (None, "calisiyor"):      # bağlantı kopuk/sınır dolu: ayrı uyarısı var
+                    continue
+                self.uyar_bir_kez(anahtar, f"{slug} canlı ama mesaj gelmiyor",
                                   f"{int((simdi - son) / 60)} dk'dır mesaj yok. Kick'teki webhook adresini kontrol et.")
 
     def ozet(self):

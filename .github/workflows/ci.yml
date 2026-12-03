@@ -56,10 +56,10 @@ jobs:
       - name: Platform katmanı duman testi
         run: ${{ matrix.py }} -m olayani.sistem --duman
 
-      - name: Ağsız testler (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a ${{ matrix.py }} -m pytest tests -m "not ag" -p no:cacheprovider -q
+      # Servis ve arayüz testlerinin conftest'leri ayrı: iki ayrı oturumda çalışır.
+      - name: Servis testleri
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ${{ matrix.py }} -m pytest tests --ignore=tests/arayuz -m "not ag" -p no:cacheprovider -q
 
-      - name: Ağsız testler (Windows)
-        if: runner.os == 'Windows'
-        run: ${{ matrix.py }} -m pytest tests -m "not ag" -p no:cacheprovider -q
+      - name: Arayüz testleri
+        if: ${{ !cancelled() }}
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ${{ matrix.py }} -m pytest tests/arayuz -m "not ag" -p no:cacheprovider -q

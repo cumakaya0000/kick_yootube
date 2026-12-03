@@ -158,7 +158,7 @@ def tailscale_durumu(disaridan=False):
     disaridan=False hızlı (yerel CLI çağrıları)."""
     from .tailscale import kur, yonetici as y
     d = {"kurulu": kur.kurulu_mu(), "calisiyor": False, "giris": "yok", "arka_uc": None, "giris_url": "", "adres": "", "webhook_url": "",
-         "funnel_acik": False, "secili": False, "saglik": None, "kurulum_baglantisi": kur.WINDOWS_KURUCU if sistem.WINDOWS else "",
+         "funnel_acik": False, "funnel_izni": False, "izin_url": "", "secili": False, "saglik": None, "kurulum_baglantisi": kur.WINDOWS_KURUCU if sistem.WINDOWS else "",
          "kurulum": dict(_kur)}
     try:
         from .kick_api import ayar_oku
@@ -173,6 +173,7 @@ def tailscale_durumu(disaridan=False):
     if b["arka_uc"] == "Running":
         d["giris"], d["adres"] = "tamam", b["adres"]
         d["webhook_url"] = b["adres"] + y.YOL if b["adres"] else ""
+        d["funnel_izni"], d["izin_url"] = b.get("funnel_izni", False), b.get("izin_url", "")
         d["funnel_acik"] = y.funnel_yollari() == [y.YOL]
         if disaridan and d["adres"]:
             d["saglik"] = y.disaridan_kontrol(d["adres"])

@@ -262,7 +262,7 @@ class AnaPencere(QWidget):
         self.yay_icerik = QWidget(); self.yay_icerik.setStyleSheet("background:transparent;"); self.yay_v = QVBoxLayout(self.yay_icerik)
         self.yay_v.setContentsMargins(0, 0, 0, 0); self.yay_v.setSpacing(0); self.yay_v.addStretch(1); self.yay_alan.setWidget(self.yay_icerik)
         v.addWidget(self.yay_alan, 1); self.yay_satir = {}
-        alt = QFrame(); alt.setFixedHeight(64); alt.setObjectName("MenuAlt"); self.menu_alt = alt
+        alt = QFrame(); alt.setFixedHeight(41); alt.setObjectName("MenuAlt"); self.menu_alt = alt
         alt.setStyleSheet(f"QFrame#MenuAlt{{border-top:1px solid {T.CIZGI}; background:transparent;}}")
         ah = QVBoxLayout(alt); ah.setContentsMargins(0, 0, 0, 0); ah.setSpacing(0)
         dur = QPushButton(); dur.setCursor(Qt.PointingHandCursor); dur.setFocusPolicy(Qt.TabFocus); dur.setAccessibleName("Dinleyici durumu"); self.alt_dugme = dur; dur.setFixedHeight(40)
@@ -274,11 +274,6 @@ class AnaPencere(QWidget):
         self.alt_a = etiket("Dinleyici kapalı", "govde_k"); self.alt_b = etiket("", "kucuk", T.YAZI3); self.alt_b.hide(); ak.addWidget(self.alt_a); ak.addWidget(self.alt_b)
         for w in (self.alt_a, self.alt_b): w.setAttribute(Qt.WA_TransparentForMouseEvents)
         dh.addLayout(ak, 1); dur.clicked.connect(lambda: self._panel_ac("dinleyici")); ah.addWidget(dur)
-        self.hakkinda_dugme = QPushButton(f"v{SURUM} · Hakkında"); self.hakkinda_dugme.setCursor(Qt.PointingHandCursor); self.hakkinda_dugme.setFocusPolicy(Qt.TabFocus)
-        self.hakkinda_dugme.setToolTip("Hakkında"); self.hakkinda_dugme.setAccessibleName("Hakkında"); self.hakkinda_dugme.setFixedHeight(24)
-        self.hakkinda_dugme.setStyleSheet(f"QPushButton{{border:none; border-radius:0; background:transparent; color:{T.YAZI3}; font-size:12px; font-weight:500; min-height:0; padding:0 16px; text-align:left;}}"
-                                          f"QPushButton:hover{{color:{T.YAZI}; background:transparent; text-decoration:underline;}} QPushButton:focus{{border:2px solid {T.SARI};}}")
-        self.hakkinda_dugme.clicked.connect(lambda: self.gezin("hakkinda")); ah.addWidget(self.hakkinda_dugme)
         v.addWidget(alt)
         return m
 
@@ -316,7 +311,6 @@ class AnaPencere(QWidget):
             "ana": lambda: AnaEkran(self.depo, self), "yayinci": lambda: YayinciDetay(self.depo, self),
             "youtube": lambda: (_f2("ekranlar.youtube", "YouTubeEkrani") or (lambda d, p: YerTutucu("YouTube")))(self.depo, self),
             "gecmis": lambda: GecmisEkrani(self.depo, self),
-            "hakkinda": lambda: (_f2("ekranlar.hakkinda", "HakkindaEkrani") or (lambda d, p: YerTutucu("Hakkında")))(self.depo, self),
             "olaylar": lambda: (_f2("ekranlar.olaylar", "OlaylarSayfasi") or (lambda d, p: YerTutucu("Olaylar")))(self.depo, self),
             "olay_detay": lambda: (_f2("ekranlar.olay_detay", "OlayDetaySayfasi") or (lambda d, p: YerTutucu("Olay Detay")))(self.depo, self),
             "ayarlar": lambda: (_f2("ekranlar.ayarlar", "AyarlarSayfasi") or (lambda d, p: YerTutucu("Ayarlar")))(self.depo, self)}
@@ -337,7 +331,7 @@ class AnaPencere(QWidget):
         return self.sayfalar[kod]
 
     def gezin(self, hedef, _gecmis=True, **param):
-        """hedef: 'ana' | 'youtube' | 'gecmis'(yayinci=) | 'hakkinda' | 'olaylar'(yayinci=,etiket=) | 'olay_detay'(olay=Olay ya da tarih=,no=) | 'olay' (= olay_detay) | 'yayinci'(ad=, an_no=) | 'ayarlar'(bolum=)"""
+        """hedef: 'ana' | 'youtube' | 'gecmis'(yayinci=) | 'olaylar'(yayinci=,etiket=) | 'olay_detay'(olay=Olay ya da tarih=,no=) | 'olay' (= olay_detay) | 'yayinci'(ad=, an_no=) | 'ayarlar'(bolum=)"""
         if hedef == "olay": hedef = "olay_detay"
         if hedef == "olay_detay" and "olay" not in param and "no" in param:
             o = self.depo.olay_bul(param.get("tarih") or self.depo.sv.bugun(), param["no"])
@@ -541,9 +535,6 @@ class AnaPencere(QWidget):
         self.menu_ad.setVisible(not dar); self.yay_baslik.setVisible(not dar); self.menu_ust.setContentsMargins(18 if dar else 16, 0, 16, 0)
         self.alt_a.setVisible(not dar); self.alt_b.setVisible(not dar and bool(self.alt_b.text()))
         self.alt_dugme.layout().setContentsMargins(27 if dar else 16, 0, 8, 0)
-        if not hasattr(self, "_hk_stil"): self._hk_stil = self.hakkinda_dugme.styleSheet()
-        self.hakkinda_dugme.setText("" if dar else f"v{SURUM} · Hakkında"); self.hakkinda_dugme.setIcon(ikon("badge-info", 16, T.YAZI3) if dar else QIcon())
-        self.hakkinda_dugme.setStyleSheet(self._hk_stil.replace("text-align:left", "text-align:center").replace("padding:0 16px", "padding:0") if dar else self._hk_stil)
         self.alt_dugme.setToolTip("Dinleyici durumu" if dar else "")
         for c in self.cipler.values(): c._anahtar = None
         self._cipleri_yaz(zorla=True)

@@ -12,8 +12,8 @@ def test_acilis(pencere_yap):
         assert c._m.strip(), f"çip {k} boş"
     assert p.baslik.text() == "Ana Ekran"
     import yaml
-    from tests.conftest import GERCEK_KOK
-    assert len(p.yay_satir) == len(yaml.safe_load((GERCEK_KOK / "config.yaml").read_text(encoding="utf-8"))["yayincilar"])
+    from conftest import AYAR_KAYNAK
+    assert len(p.yay_satir) == len(yaml.safe_load(AYAR_KAYNAK.read_text(encoding="utf-8"))["yayincilar"])
 
 
 def test_min_boyut_zorlanir(pencere_yap):

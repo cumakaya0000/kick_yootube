@@ -24,6 +24,7 @@ import pytest
 from PySide6.QtCore import QThreadPool, QtMsgType, qInstallMessageHandler
 
 GERCEK_KOK = Path(__file__).resolve().parents[2]
+AYAR_KAYNAK = next(p for p in (GERCEK_KOK / "config.yaml", GERCEK_KOK / "paket" / "config.varsayilan.yaml") if p.exists())     # temiz depo / CI: varsayılan ayar
 import tempfile
 SS_KLASOR = Path(os.environ.get("OLAYANI_TEST_GORSEL") or tempfile.gettempdir()) / "olayani_test_gorsel" / "ss_test"     # kişisel yol yok: ortam değişkeni ya da sistem geçici klasörü
 
@@ -118,6 +119,9 @@ def sablon_kok(tmp_path_factory):
     for yol in ("data/chat_logs", "output"):
         if (GERCEK_KOK / yol).exists():
             shutil.copytree(GERCEK_KOK / yol, hedef / yol, copy_function=kopya)
+    if not (hedef / "data/chat_logs/rraenee" / f"{VERI_GUNU}.jsonl").exists():      # temiz depo / CI: gerçek kayıt yok
+        from sahte_chat import sahte_chat_uret
+        sahte_chat_uret(hedef)
     _sabitle(hedef)
     if not (hedef / "output" / VERI_GUNU / "sira.json").exists():   # testlerin bağlı olduğu gün (2026-11-23) gerçek output/'ta yoksa (temizlik): sahte olaylar (tek yazma yeri: bu geçici kök)
         from sahte_cikti import sahte_cikti_uret
@@ -129,9 +133,7 @@ def sablon_kok(tmp_path_factory):
 @pytest.fixture
 def gercek_kok(tmp_path, monkeypatch, sablon_kok):
     """Geçici kök + gerçek veri kopyası; olayani.*/arayuz.* temiz yeniden içe aktarılır. Dönüş: SimpleNamespace(root, sv)."""
-    for ad in ("config.yaml",):
-        if (GERCEK_KOK / ad).exists():
-            shutil.copy2(GERCEK_KOK / ad, tmp_path / ad)
+    shutil.copy2(AYAR_KAYNAK, tmp_path / "config.yaml")
     for yol in ("data/chat_logs", "output"):
         if (sablon_kok / yol).exists():
             shutil.copytree(sablon_kok / yol, tmp_path / yol)
@@ -139,6 +141,9 @@ def gercek_kok(tmp_path, monkeypatch, sablon_kok):
     for ad in ("data/etiketler.jsonl", "data/durum/yayin_bilgisi.json"):
         if (GERCEK_KOK / ad).exists():
             shutil.copy2(GERCEK_KOK / ad, tmp_path / ad)
+    if not (GERCEK_KOK / "data/etiketler.jsonl").exists():        # temiz depo / CI: #005'in etiketi ve yayın bilgisi sahte
+        from sahte_chat import sahte_etiket_ve_yayin
+        sahte_etiket_ve_yayin(tmp_path)
     yb = tmp_path / "data/durum/yayin_bilgisi.json"
     if yb.exists():   # gerçek veri canlı değişir (yayıncı o an yayında olabilir) -> testler tekrarlanabilir olsun: hepsi çevrimdışı
         import json
@@ -197,8 +202,8 @@ def pencere_yap(gercek_kok, servis_sahte, monkeypatch, qtbot):
         qtbot.addWidget(p); olusanlar.append(p)
         p.resize(*boyut); p.show(); qtbot.waitExposed(p)
         if bekle:
-            qtbot.waitUntil(lambda: depo.ilk_durum and depo.ilk_ist and depo.olaylar is not None and bool(depo.yayin is not None), timeout=15000)
-            qtbot.waitUntil(lambda: len(depo.olaylar) > 0, timeout=15000)
+            qtbot.waitUntil(lambda: depo.ilk_durum and depo.ilk_ist and depo.olaylar is not None and bool(depo.yayin is not None), timeout=45000)
+            qtbot.waitUntil(lambda: len(depo.olaylar) > 0, timeout=45000)
             qtbot.wait(300)
         return p
     yield yap

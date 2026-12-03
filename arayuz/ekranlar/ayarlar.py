@@ -34,7 +34,7 @@ BOLUMLER = [("yayincilar", "Yayıncılar", "users"), ("tespit", "Tespit", "flame
             ("bildirimler", "Bildirimler", "bell"), ("indirme", "İndirme klasörleri", "download"),
             ("baslangic", "Başlangıç", "power"), ("ag", "Ağ", "wifi"), ("tunel", "Tünel ayrıntıları", "globe"),
             ("baglanti", "Bağlantı", "link"), ("kick", "Kick", "key-round"), ("sinirlar", "Sınırlar", "gauge"), ("youtube", "YouTube", "youtube"), ("gecmis", "Geçmiş", "history"), ("kayit", "Kayıt", "circle-dot"),
-            ("oto_edit", "Oto edit", "wand-2"), ("hakkinda_b", "Hakkında", "badge-info")]
+            ("oto_edit", "Oto edit", "wand-2")]
 ESKI_ADLAR = {"webhook": "tunel", "tünel": "tunel", "esikler": "tespit", "gorsel": "gorseller"}
 BASIT = ["esik_kat", "min_mesaj", "sogume_sn", "once_sn", "sonra_sn"]
 PROXY_RE = re.compile(r"^https?://[A-Za-z0-9._-]+:\d{1,5}$")

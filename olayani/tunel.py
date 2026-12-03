@@ -116,6 +116,7 @@ class Tunel:
             komut += ["--edge", f"127.0.0.1:{aktarici_port}"]
             self.aktarici_port = aktarici_port
         komut += ["run", sonuc["id"]]
+        self.log_dosyasi.parent.mkdir(parents=True, exist_ok=True)
         lf = open(self.log_dosyasi, "a")
         lf.write(f"\n===== {time.strftime('%F %T')} başlatılıyor =====\n")
         lf.flush()
@@ -210,6 +211,7 @@ class Tunel:
                 dosya.replace(dosya.with_suffix(".log.1"))
         if self._aktarici_log:
             self._aktarici_log.close()
+        self.log_dosyasi.parent.mkdir(parents=True, exist_ok=True)
         self._aktarici_log = open(self.log_dosyasi.with_name("aktarici.log"), "a")
         self._log_konum = self.log_dosyasi.stat().st_size if self.log_dosyasi.exists() else 0
 

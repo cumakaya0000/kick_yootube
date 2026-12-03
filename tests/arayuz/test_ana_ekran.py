@@ -20,8 +20,8 @@ def _bugun_veri_var(sv):
 
 def _cfg_yayincilar():
     import yaml
-    from tests.conftest import GERCEK_KOK
-    return yaml.safe_load((GERCEK_KOK / "config.yaml").read_text(encoding="utf-8"))["yayincilar"]
+    from conftest import AYAR_KAYNAK
+    return yaml.safe_load(AYAR_KAYNAK.read_text(encoding="utf-8"))["yayincilar"]
 
 
 def test_bos_metin_yok(pencere_yap, qtbot):

@@ -95,7 +95,10 @@ def test_oncelik_onek_ve_surec_dusur(kok):
     o = ar.oncelik_oneki()
     import shutil
     if shutil.which("nice"):
-        assert o[:3] == ["nice", "-n", "15"]
+        i = o.index("nice")
+        assert o[i:i + 3] == ["nice", "-n", "15"]
+    if shutil.which("choom"):           # bellek biterse çekirdek önce medya işini kapatır
+        assert o[:3] == ["choom", "-n", "800"]
     if shutil.which("ionice"):
         assert o[-3:] == ["ionice", "-c", "3"]
     assert onc.onek() == o

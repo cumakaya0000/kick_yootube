@@ -1,4 +1,4 @@
-"""Ayarlar v3 bölümleri (tasarım v3.6): Bağlantı · YouTube · Geçmiş · Kayıt · Oto edit · Hakkında. `AyarlarSayfasi` bu mixin'i kalıtır.
+"""Ayarlar v3 bölümleri (tasarım v3.6): Bağlantı · YouTube · Geçmiş · Kayıt · Oto edit. `AyarlarSayfasi` bu mixin'i kalıtır.
 Bu bölümlerde Kaydet çubuğu yoktur: değişiklik anında kaydedilir ve "Kaydedildi ✓" toast'ı çıkar; hatalı değer satır altında bordo cümleyle gösterilir."""
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ class AyarV3Mixin:
         self._v3_gecmis_kur()
         self._v3_kayit_kur()
         self._v3_oto_kur()
-        self._v3_hakkinda_kur()
+        self._v3_sihirbaz_kur()
 
     # ============================================================ BAĞLANTI
     def _v3_baglanti_kur(self):
@@ -670,13 +670,10 @@ class AyarV3Mixin:
             self._v3_yukleniyor_o = False
         D.arka(lambda: Y.config_oku("oto_edit"), ok=ok, hata=lambda e: self._toast("hata", "Oto edit ayarları okunamadı", D.hata_metni(e)))
 
-    # ============================================================ HAKKINDA (bölüm) + sihirbaz
-    def _v3_hakkinda_kur(self):
-        gl = self.sayfa["hakkinda_b"]
-        k = AyarBolumu("Hakkında", "Sürüm, lisans ve teşekkürler ayrı sayfada.")
-        ac = dugme_kilitle(Dugme("Hakkında sayfasını aç", "ikincil", "badge-info", 36))
-        ac.clicked.connect(lambda: self.pencere.gezin("hakkinda") if self.pencere is not None else None)
-        k.satir("Hakkında", "Sürüm numarası, MIT lisansı, teşekkürler ve üçüncü taraf lisanslar.", ac)
+    # ============================================================ sihirbaz (Başlangıç bölümünde)
+    def _v3_sihirbaz_kur(self):
+        gl = self.sayfa["baslangic"]
+        k = AyarBolumu("Kurulum sihirbazı", "İlk açılıştaki adımları yeniden göster.")
         self.sihirbaz_btn = dugme_kilitle(Dugme("Sihirbazı yeniden aç", "ikincil", "wand-2", 36))
         self.sihirbaz_btn.clicked.connect(self._v3_sihirbaz)
         k.satir("İlk açılış sihirbazı", "Kick anahtarları, bağlantı, YouTube ve modeller için adım adım kurulum.", self.sihirbaz_btn)

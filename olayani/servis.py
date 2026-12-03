@@ -502,6 +502,11 @@ def tumunu_kapat(ilerleme=None):
     s["kesit"] = dene(lambda: kesit_api.motor_durdur() is not False)
     bildir_("Bağlantı kapatılıyor…")
     s["tunel"] = dene(tunel_mod.tutucu_durdur)
+
+    def tailscale():
+        from .tailscale import yonetici
+        return yonetici.daemon_durdur()
+    s["tailscale"] = dene(tailscale)
     return s
 
 

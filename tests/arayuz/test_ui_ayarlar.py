@@ -18,9 +18,9 @@ def _esik(s, ad):
 def test_on_bolum(ayar):
     p, s, q = ayar
     assert list(s.nav) == ["yayincilar", "tespit", "kesit", "onizleme", "gorseller", "bildirimler", "indirme", "baslangic", "ag", "tunel",
-                         "baglanti", "kick", "sinirlar", "youtube", "gecmis", "kayit", "oto_edit", "hakkinda_b"]       # v3: 6 yeni bölüm + 3 Aralık: Kick, Sınırlar
+                         "baglanti", "kick", "sinirlar", "youtube", "gecmis", "kayit", "oto_edit"]       # v3: 6 yeni bölüm + 3 Aralık: Kick, Sınırlar
     assert [b.text().strip() for b in s.nav.values()] == ["Yayıncılar", "Tespit", "Kesit", "Önizleme", "Görseller", "Bildirimler", "İndirme klasörleri", "Başlangıç", "Ağ", "Tünel ayrıntıları",
-                                                         "Bağlantı", "Kick", "Sınırlar", "YouTube", "Geçmiş", "Kayıt", "Oto edit", "Hakkında"]
+                                                         "Bağlantı", "Kick", "Sınırlar", "YouTube", "Geçmiş", "Kayıt", "Oto edit"]
     for slug in s.nav:
         s.git(slug); q.wait(100)
         assert s.nav[slug].isChecked() and s.yigin.currentIndex() == list(s.nav).index(slug)

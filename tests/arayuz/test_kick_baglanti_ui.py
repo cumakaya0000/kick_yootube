@@ -199,16 +199,17 @@ def test_tailscale_adimlari_uctan_uca(ks):
     t.satirlar[1].eylem(0).click()
     q.waitUntil(lambda: ks.acilan[-1:] == ["https://login.tailscale.com/a/x"], timeout=5000)
     q.waitUntil(lambda: t.satirlar[1].property("durum") == "tamam", timeout=8000)
-    # funnel izni: önce izin yok
-    ks.funnel.update(ok=False, neden="Funnel kapalı.", baglanti="https://login.tailscale.com/f/funnel")
+    # funnel: izin yok -> onay sayfası açılır, izin gelince kalan adımlar KENDİLİĞİNDEN ilerler
+    ks.funnel.update(ok=False, neden="İzin gerekiyor.", baglanti="https://login.tailscale.com/f/funnel", izin_gerekli=True)
     q.waitUntil(lambda: t.satirlar[2].eylem(0) is not None, timeout=6000); t.satirlar[2].eylem(0).click()
-    q.waitUntil(lambda: t.satirlar[2].property("durum") == "hata" and ks.acilan[-1] == "https://login.tailscale.com/f/funnel", timeout=6000)
-    assert [b.text() for b in t.satirlar[2]._eylemler] == ["Funnel'ı aç", "İzin sayfasını aç", "Bağlantıyı kopyala"]
-    ks.funnel.update(ok=True); t.satirlar[2].eylem(0).click()
-    q.waitUntil(lambda: t.satirlar[2].property("durum") == "tamam", timeout=8000)
-    q.waitUntil(lambda: t.satirlar[3].eylem(0) is not None, timeout=6000); t.satirlar[3].eylem(0).click()
-    q.waitUntil(lambda: t.satirlar[3].property("durum") == "tamam", timeout=6000)
-    q.waitUntil(lambda: t.satirlar[4].eylem(0) is not None, timeout=6000); t.satirlar[4].eylem(0).click()
+    q.waitUntil(lambda: t.satirlar[2].property("durum") == "bekliyor" and ks.acilan[-1] == "https://login.tailscale.com/f/funnel", timeout=6000)
+    q.waitUntil(lambda: [b.text() for b in t.satirlar[2]._eylemler] == ["Yeniden dene", "İzin sayfasını aç", "Bağlantıyı kopyala"], timeout=6000)
+    d0 = t.satirlar[2].eylem(0); t.yenile(); q.wait(400); assert t.satirlar[2].eylem(0) is d0      # yenileme düğmeyi yeniden yaratmaz
+    n = ks.acilan.count("https://login.tailscale.com/f/funnel")
+    ks.ts.update(funnel_izni=True); ks.funnel.update(ok=True, baglanti="")                           # kullanıcı sayfada onayladı
+    q.waitUntil(lambda: t.satirlar[2].property("durum") == "tamam", timeout=12000)
+    q.waitUntil(lambda: t.satirlar[3].property("durum") == "tamam" or t.satirlar[4].property("durum") == "tamam", timeout=12000)
+    assert ks.acilan.count("https://login.tailscale.com/f/funnel") == n                              # sayfa tekrar tekrar açılmaz
     q.waitUntil(lambda: ks.pano[-1:] == ["https://m.ts.net/kick/webhook"], timeout=6000)    # yeni adres panoda
     assert ks.acilan[-1] == "https://kick.com/settings/developer"                         # Kick paneli açıldı
     q.waitUntil(lambda: t.sonuc_kutu.isVisibleTo(t) and "bekleniyor" in t.ilk_et.text(), timeout=6000)

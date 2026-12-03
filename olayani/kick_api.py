@@ -16,7 +16,10 @@ API = "https://api.kick.com/public/v1"
 
 
 def ayar_oku():
-    with open(KOK / "config.yaml", encoding="utf-8") as f:
+    yol = KOK / "config.yaml"
+    if not yol.exists():            # yeni kurulum: varsayılan ayarlar
+        yol = Path(__file__).resolve().parent.parent / "paket" / "config.varsayilan.yaml"
+    with open(yol, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
