@@ -343,6 +343,7 @@ def _kilitli_surec(yol, *argumanlar):
     return p
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows venv başlatıcısı: Popen.pid asıl Python'un pid'i değil (kurulu exe'de başlatıcı yok)")
 def test_tutucu_pid_bitisik_m_modul_arar(tt):
     yol = tt.ts.KILIT_DOSYASI
     yol.parent.mkdir(parents=True, exist_ok=True)

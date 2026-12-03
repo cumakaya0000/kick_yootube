@@ -30,11 +30,18 @@ def _config_tohumla(P, veri):
             return
 
 
+_dll = []
+
+
 def _gtk_yolu(P):
     """WeasyPrint (PDF) Windows'ta Pango/GTK DLL'lerini arar: paketle gelen araclar\\gtk klasörünü göster."""
     for k in P.arac_klasorleri():
         if (k / "gtk").is_dir():
-            os.environ.setdefault("WEASYPRINT_DLL_DIRECTORIES", str(k / "gtk"))
+            gtk = str((k / "gtk").resolve())
+            os.environ.setdefault("WEASYPRINT_DLL_DIRECTORIES", gtk)
+            os.environ["PATH"] = gtk + os.pathsep + os.environ.get("PATH", "")      # cffi adla arar; WeasyPrint donmuş exe'de klasörü kendisi eklemez
+            if hasattr(os, "add_dll_directory"):
+                _dll.append(os.add_dll_directory(gtk))                               # tutamaç yaşadıkça geçerli
             return
 
 

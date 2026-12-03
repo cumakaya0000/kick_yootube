@@ -57,6 +57,7 @@ def test_surec_bul_gercek_projenin_dinleyicisini_bulmaz(kok, sahte_betik, surecl
     assert s is None or s.pid != p.pid
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows venv başlatıcısı: Popen.pid asıl Python'un pid'i değil (kurulu exe'de başlatıcı yok)")
 def test_surec_bul_kendi_koku_bulunur(kok, sahte_betik, surecler):
     p = baslat_sahte(sahte_betik, surecler, kok.root)
     assert kok.sv._bizim_dinleyici_mi(p.pid) is True
@@ -117,7 +118,7 @@ def test_baslat(kok, monkeypatch):
     komut, kw = cagrilar[0]
     assert komut[1].endswith("dinle.py") and komut[2:4] == ["elraenn", "rraenee"]
     assert komut[4:] == ["--sure", "90", "--abonelik-birak"]
-    assert kw["start_new_session"] is True and kw["env"]["OLAYANI_KOK"] == str(kok.root)
+    assert (os.name == "nt" or kw["start_new_session"] is True) and kw["env"]["OLAYANI_KOK"] == str(kok.root)
     assert (kok.root / "logs" / "dinle_cikti.log").exists()
 
 
@@ -243,6 +244,7 @@ def test_klasoru_ac_sinirli(kok, monkeypatch):
     sv = kok.sv
     acilan = []
     monkeypatch.setattr(sv.subprocess, "Popen", lambda k, **kw: acilan.append(k))
+    monkeypatch.setattr(os, "startfile", lambda y: acilan.append(["xdg-open", y]), raising=False)
     with pytest.raises(sv.ServisHatasi):
         sv.klasoru_ac("/etc")
     (kok.root / "output" / "g").mkdir(parents=True)

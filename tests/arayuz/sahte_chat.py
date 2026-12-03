@@ -19,7 +19,7 @@ def _satir(rnd, slug, t, n):
                      "broadcaster": {"is_anonymous": False, "user_id": 1, "username": slug, "is_verified": True, "profile_picture": "", "channel_slug": slug, "identity": None},
                      "sender": {"is_anonymous": False, "user_id": 1000 + u, "username": f"izleyici{u}", "is_verified": False, "profile_picture": "", "channel_slug": f"izleyici{u}",
                                 "identity": {"username_color": _RENK[u % 6], "badges": [{"text": "Subscriber", "type": "subscriber", "count": 1}] if u % 3 == 0 else []}},
-                     "content": rnd.choice(_METIN), "emotes": [], "created_at": z.strftime("%Y-%m-%dT%H:%M:%S.000000Z")}}
+                     "content": "[emote:37226:KEKW]" if slug == "rraenee" and abs(t - AN5) < 14 and n % 2 else rnd.choice(_METIN), "emotes": [], "created_at": z.strftime("%Y-%m-%dT%H:%M:%S.000000Z")}}
 
 
 def sahte_chat_uret(kok: Path):

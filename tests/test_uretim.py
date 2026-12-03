@@ -72,7 +72,7 @@ def olay(kok):
 def _pdf_metin(yol):
     if not shutil.which("pdftotext"):
         pytest.skip("pdftotext yok")
-    r = subprocess.run(["pdftotext", "-layout", str(yol), "-"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    r = subprocess.run(["pdftotext", "-enc", "UTF-8", "-layout", str(yol), "-"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     assert r.returncode == 0
     return r.stdout
 
