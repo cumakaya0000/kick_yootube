@@ -11,7 +11,12 @@ import time
 from pathlib import Path
 
 from .. import olaylar
-from ..analiz import birlesik, chat_sinyal, puan as puan_m, ses_sinyal
+from .. import bellek as _bellek
+# ağır modüller (numpy/PIL/whisper zinciri) yalnız tarama gerçekten çalışınca yüklenir: kesit servisi boştayken küçük kalsın
+birlesik = _bellek.tembel("olayani.analiz.birlesik")
+chat_sinyal = _bellek.tembel("olayani.analiz.chat_sinyal")
+puan_m = _bellek.tembel("olayani.analiz.puan")
+ses_sinyal = _bellek.tembel("olayani.analiz.ses_sinyal")
 from ..kesit import kaynak
 from ..medya import arac
 from . import indir, liste as lst, ortak
@@ -219,7 +224,9 @@ def yayinci_tara(slug, iptal, ayar_=None, olcum=None):
             adaylar = [{"kimlik": f"{slug}/{k['uuid'][:8]}/{int(ad['vod_sn'])}", "yayinci": slug, "an": k["baslangic"] + ad["vod_sn"],
                         "ses": Path(ad["pencere"]), "video": None, "kare_kaynak": None, "meta": None, "ofset_sn": 0.0,
                         "sure": float(ON_SN + SON_SN), "klasor": None, **({"segmentler": []} if ortak.taklit() else {})} for k, ad in sec]
-            birlesik.degerlendir(adaylar, log_=log.info, llm_kullan=False if ortak.taklit() else None, olcum=olcum)
+            with _bellek.agir_is("gecmis tarama"):
+                birlesik.degerlendir(adaylar, log_=log.info, llm_kullan=False if ortak.taklit() else None, olcum=olcum)
+            _bellek.buda()
             sirali = sorted(zip(sec, adaylar), key=lambda x: x[1]["sonuc"]["puan"], reverse=True)[:a["en_iyi_an"]]
             for (k, ad), cad in sirali:
                 if iptal():

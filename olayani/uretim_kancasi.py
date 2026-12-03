@@ -71,13 +71,40 @@ def _cagir(modul, fonksiyon, klasor, asama):
         return None
 
 
+def _doldur_alt_surec(klasor, azami_sn=1800):
+    """PDF/yorum üretimi AYRI süreçte (PIL/WeasyPrint/yazı tipleri dinleyicinin belleğini şişirmesin; iş bitince süreç ölür).
+    Boş bellek < 1,5 GB iken (en çok 10 dk) başlamaz. Çocuk kendi durum kaydını yazar; ölürse burada 'hata' yazılır."""
+    sistem.bellek_bekle(1500, 600)
+    (KOK / "logs").mkdir(exist_ok=True)
+    cikti = open(KOK / "logs" / "uretim_doldur.log", "ab")
+    try:
+        pr = subprocess.Popen([sistem.python_yolu(KOD), "-m", "olayani.uretim_kancasi", "doldur", str(klasor)], cwd=KOD,
+                              stdout=cikti, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "OLAYANI_KOK": str(KOK)})
+    finally:
+        cikti.close()
+    try:
+        kod = pr.wait(azami_sn)
+    except subprocess.TimeoutExpired:
+        pr.kill()
+        pr.wait()
+        kod = -9
+    if kod != 0 and kanca_durumu(klasor).get("doldur", {}).get("durum") in (None, "calisiyor", "bekliyor"):
+        from .olaylar import guncel_klasor
+        _durum_yaz(guncel_klasor(klasor), "doldur", durum="hata", bitis=time.time(),
+                   mesaj=f"Üretim süreci beklenmedik kapandı (kod {kod}); logs/uretim_doldur.log")
+
+
 def _isci_dongusu():
     from .oncelik import is_parcacigi_dusur
     is_parcacigi_dusur(10)      # PDF/yorum PNG: yalnız bu iş parçacığı düşük öncelik (chat iş parçacıkları etkilenmez)
     while True:
         klasor = _kuyruk.get()
         try:
-            _cagir("olayani.uretim", "olay_klasorunu_doldur", klasor, "doldur")
+            if "olayani.uretim" in sys.modules:       # zaten yüklüyse (test / elle çağrı) aynı süreçte
+                _cagir("olayani.uretim", "olay_klasorunu_doldur", klasor, "doldur")
+            else:
+                _doldur_alt_surec(klasor)
         except Exception:
             log.exception("üretim işçisi hatası")
         finally:
@@ -125,6 +152,15 @@ def kesit_baslat(klasor):
     return pr.pid
 
 
+def _yorumlu_ayar(klasor):
+    """Otomatik oto edit öncesi yorum yağmuru görselleri (olmazsa None: medya var olan görselleri kullanır)."""
+    try:
+        from . import edit_kuyrugu
+        return edit_kuyrugu.yorum_hazirla(klasor)
+    except Exception:       # noqa
+        return None
+
+
 def kesit_hazir(klasor):
     """Kesit + medya zinciri bitince çağrılır (kesit/motor.py): (1) video değeri değerlendirmesini ayrı süreçte başlatır
     (servis.video_degeri_hesapla, zaten çalışıyorsa yenisini açmaz; olayın günü), (2) config oto_edit.otomatik true ise
@@ -142,7 +178,7 @@ def kesit_hazir(klasor):
         from .kick_api import ayar_oku
         if (ayar_oku().get("oto_edit") or {}).get("otomatik"):
             from .medya import oto_edit
-            sonuc["oto_edit"] = (oto_edit.kuyruk_girisi(klasor) or {}).get("durum")
+            sonuc["oto_edit"] = (oto_edit.kuyruk_girisi(klasor, ayar=_yorumlu_ayar(klasor)) or {}).get("durum")
     except Exception as e:
         log.warning("oto edit başlatılamadı (%s): %s", klasor.name, e)
     _durum_yaz(klasor, "kesit_hazir", durum="bitti", bitis=time.time(), sonuc=sonuc)
@@ -215,5 +251,11 @@ if __name__ == "__main__":
         from .oncelik import surec_dusur
         surec_dusur(10)         # ayrı süreç: ffmpeg çocukları da miras alır
         _cagir("olayani.medya", "kesit_isle", sys.argv[2], "kesit")
+    elif len(sys.argv) == 3 and sys.argv[1] == "doldur":
+        from . import bellek
+        bellek.arena_sinirla(2)
+        from .oncelik import surec_dusur
+        surec_dusur(10)
+        _cagir("olayani.uretim", "olay_klasorunu_doldur", sys.argv[2], "doldur")
     else:
-        raise SystemExit("kullanım: python -m olayani.uretim_kancasi kesit <klasor>")
+        raise SystemExit("kullanım: python -m olayani.uretim_kancasi kesit|doldur <klasor>")

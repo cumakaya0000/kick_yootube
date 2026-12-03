@@ -1,27 +1,24 @@
 """Kelime zamanlı doğal altyazı: faster-whisper (word_timestamps) ayrı süreçte (iş bitince bellek boşalır) -> 2-4 kelimelik
 gruplar -> sade ASS (beyaz, ince kontur + gölge, animasyon/emoji yok). Model yoksa / hata -> kelime listesi boş, altyazısız devam.
 
-Not: olayani/analiz/transkript.py'ye dokunulmaz; yalnız yukle/ses_oku/bosalt kullanılır (cozumle kelime vermediği için sarmalayıcı)."""
+Değerlendirme (analiz/birlesik) whisper'ı zaten çalıştırdığında kelimeleri aynı önbelleğe yazar; o zaman burada model hiç açılmaz."""
 import json, os, subprocess, sys
 from pathlib import Path
 
-from .arac import oncelik_oneki, log, KOK, alt_surec_calistir, Iptal
+from .. import sistem
+from .arac import oncelik_oneki, log, alt_surec_calistir, Iptal
+
+
+MIN_BOS_MB = int(os.environ.get("OLAYANI_WHISPER_MIN_MB", "4000"))    # ağır yapay zekâ bu kadar boş bellekle başlar
+DURDUR_BOS_MB = 700                                                   # çalışırken bunun altına inerse kapatılır
 
 
 def _kelimeler_calis(kesit, cikti):
     """Alt süreçte çalışır: kesit sesi -> {'kelimeler': [{b, e, k}]} JSON."""
     from olayani.analiz import transkript
     model = transkript.yukle()
-    ses = transkript.ses_oku(kesit)
-    seg, _ = model.transcribe(ses, language="tr", beam_size=1, vad_filter=False, condition_on_previous_text=False, word_timestamps=True)
     out = []
-    for s in seg:
-        if getattr(s, "no_speech_prob", 0) > 0.6 and getattr(s, "avg_logprob", 0) < -1.0:
-            continue
-        for w in (s.words or []):
-            k = w.word.strip()
-            if k and w.end > w.start:
-                out.append({"b": round(float(w.start), 3), "e": round(float(w.end), 3), "k": k})
+    transkript.cozumle(model, kesit, dil="tr", beam=1, kelimeler=out)
     transkript.bosalt(model)
     Path(cikti).write_text(json.dumps({"kelimeler": out}, ensure_ascii=False), encoding="utf-8")
 
@@ -35,10 +32,13 @@ def kelimeler_al(kesit, onbellek, zorla=False, timeout=600):
         from olayani.analiz import modeller
         if not modeller.yol("whisper"):
             return [], "whisper modeli kurulu değil; altyazısız"
+        bos = sistem.bos_bellek_mb()
+        if bos is not None and bos < MIN_BOS_MB:
+            return [], f"boş bellek az ({bos} MB), altyazı atlandı"
         gecici = onbellek.with_suffix(".gecici")
-        env = dict(os.environ, PYTHONPATH=str(KOK))
-        kod, _o, hata = alt_surec_calistir(oncelik_oneki() + [sys.executable, "-m", "olayani.medya.altyazi", str(kesit), str(gecici)],
-                                           timeout=timeout, env=env, cwd=str(KOK))
+        env = dict(os.environ, PYTHONPATH=str(sistem.KOD))      # kod klasörü (veri klasörü ayrı olabilir)
+        kod, _o, hata = alt_surec_calistir(oncelik_oneki() + [sistem.python_yolu(), "-m", "olayani.medya.altyazi", str(kesit), str(gecici)],
+                                           timeout=timeout, durdur_bos_mb=DURDUR_BOS_MB, env=env, cwd=str(sistem.KOD))
         if kod != 0 or not gecici.is_file():
             log("altyazı: whisper başarısız: " + (hata or "")[-300:])
             return [], "whisper çalışmadı; altyazısız"

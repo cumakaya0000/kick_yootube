@@ -23,9 +23,11 @@ def enerji_serisi(yol, adim=0.1, ornekleme=16000):
     return out
 
 
-def tepki_bul(db, adim=0.1, sure=1.5, onceki=3.0, agirlik=0.8, onset_pay=0.25):
+def tepki_bul(db, adim=0.1, sure=1.5, onceki=3.0, agirlik=0.8, onset_pay=0.25, bas_min_sn=2.0, aralik=None):
     """En yüksek ve ani artışlı `sure` sn'lik pencereyi bulur. Sürekli yüksek müzik düşük puan alır
-    (puan = pencere seviyesi + ağırlık * önceki saniyelere göre artış)."""
+    (puan = pencere seviyesi + ağırlık * önceki saniyelere göre artış).
+    bas_min_sn: kesit başındaki ilk saniyeler aday olmaz (öncesi yok, sessizlikten "sıçrama" sahte çıkar).
+    aralik: (a, b) sn; verilirse tepe yalnız bu aralıkta aranır (olay anı çevresi); aday yoksa tüm kesite bakılır."""
     n = len(db)
     w = max(1, int(round(sure / adim)))
     if n <= w:
@@ -38,6 +40,10 @@ def tepki_bul(db, adim=0.1, sure=1.5, onceki=3.0, agirlik=0.8, onset_pay=0.25):
     medyan_genel = sorted(db)[n // 2]
     en = None
     for i in range(0, n - w + 1):
+        if i * adim < bas_min_sn and n * adim > bas_min_sn + 3 * sure:
+            continue
+        if aralik and not (aralik[0] <= i * adim <= aralik[1]):
+            continue
         seviye = 10 * math.log10(max((ps[i + w] - ps[i]) / w, 1e-10))
         k = max(0, i - int(onceki / adim))
         onc = sorted(db[k:i])[len(db[k:i]) // 2] if i - k >= 3 else medyan_genel
@@ -45,6 +51,8 @@ def tepki_bul(db, adim=0.1, sure=1.5, onceki=3.0, agirlik=0.8, onset_pay=0.25):
         puan = seviye + agirlik * artis
         if en is None or puan > en[0] + 1e-9:
             en = (puan, i, seviye, artis)
+    if en is None and aralik:     # aralıkta aday yok: aralıksız yeniden bak
+        return tepki_bul(db, adim, sure, onceki, agirlik, onset_pay, bas_min_sn, None)
     puan, i, seviye, artis = en
     bas = max(0.0, i * adim - onset_pay)
     return {"baslangic_sn": round(bas, 2), "bitis_sn": round(min(n * adim, bas + sure), 2),

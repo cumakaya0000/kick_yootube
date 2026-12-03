@@ -225,9 +225,10 @@ class KlipEslestirDiyalogu(DiyalogTaban):
         parcalar.append(f"{B.goreli_sn(self._indi_sn())} indi")
         self.bilgi.setText(" · ".join(parcalar))
         if b.get("resim"):
-            pm = QPixmap(b["resim"])
-            if not pm.isNull():
-                self.resim.setPixmap(pm.scaled(160, 90, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+            from arayuz.ortak import kucuk_resim as KR
+            pm = KR.pixmap(b["resim"], 160, 90)
+            if pm is not None:
+                self.resim.setPixmap(pm)
 
     def _radyo_degisti(self, i):
         if 0 <= i < len(self.adaylar):

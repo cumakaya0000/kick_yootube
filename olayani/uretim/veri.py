@@ -15,8 +15,43 @@ def zaman(iso):
     return datetime.fromisoformat(iso[:26].rstrip("Z") + "+00:00").timestamp()
 
 
+KLASOR_RX = re.compile(r"^\d+_(?P<yayinci>.+)_(?P<s>\d\d)-(?P<d>\d\d)-(?P<sn>\d\d)_puan")
+
+
+def _klasor_zamani(klasor):
+    """Klasör adından + gün klasöründen (yayinci, Kick-TR iso saati) ya da (None, None). Örn. 001_rraenee_00-48-12_puan8."""
+    klasor = Path(klasor)
+    m = KLASOR_RX.match(klasor.name)
+    if not m:
+        return None, None
+    try:
+        gun = datetime.strptime(klasor.parent.name, "%Y-%m-%d")
+        t = gun.replace(hour=int(m["s"]), minute=int(m["d"]), second=int(m["sn"]), tzinfo=TR)
+    except ValueError:
+        return m["yayinci"], None
+    return m["yayinci"], t.isoformat()
+
+
 def meta_oku(klasor):
-    return json.loads((Path(klasor) / "meta.json").read_text(encoding="utf-8"))
+    """meta.json; 'yayinci'/'kick_saati' yoksa (VOD taramasından ya da kesit-only meta) kesit penceresinden ya da klasör adından doldurulur
+    (yalnız bellekte; dosyaya yazılmaz). Çözülemezse alan yine yoktur (çağıran .get ile bakmalı)."""
+    meta = json.loads((Path(klasor) / "meta.json").read_text(encoding="utf-8"))
+    if not isinstance(meta, dict):
+        return {}
+    yay, iso = _klasor_zamani(klasor)
+    if not meta.get("yayinci") and yay:
+        meta["yayinci"] = yay
+    if not meta.get("kick_saati"):
+        try:
+            ks = meta["kesit"]
+            once = float(((ks.get("pencere") or {}).get("kesit") or {}).get("once_sn", 25))
+            ep = float(ks["pencere_sonuc"]["kesit_baslangic_epoch"]) + once
+            iso = datetime.fromtimestamp(ep, TR).isoformat()
+        except (KeyError, TypeError, ValueError, AttributeError):
+            pass
+        if iso:
+            meta["kick_saati"] = iso
+    return meta
 
 
 def parcala(icerik):

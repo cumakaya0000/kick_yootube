@@ -72,6 +72,15 @@ Kick düğme adlarını bazen değiştirir; en yakın adı seç.
   `ses_kurgu.wav` (48 kHz), `taslak.mp4` (dikey 1080x1920 taslak).
 - Klasörü açmak için **Klasörü aç**.
 
+### Oto Edit (atılmaya hazır Shorts)
+- Menüden **Oto Edit**: kesiti olan anları işaretle, **Seçilenleri hazırla**'ya bas. Video şöyle çıkar: tepki anı → olay → sonda 2,5 sn'lik alan.
+- Sondaki alana yorumlar üst üste, karışık ve çapraz düşer. **En çok yazılan + en komik** kendiliğinden seçilir ya da
+  **Ben seçeceğim** deyip **Yorumları seç…** ile kendin tiklersin. İstersen yorumsuz da olur.
+- Hazır videolar **Atılmaya hazır** sekmesinde ve programın `hazir/` klasöründedir (video, kapak, başlık, açıklama).
+- Açıklamayı kendin yazabilir ya da **Yapay zekâ yazsın** diyebilirsin (yapay zekâ modeli kuruluysa). En alttaki teşekkür bölümüne
+  yayıncının kendi paylaştığı hesaplar gelir (varsayılan YouTube, Kick, Instagram); **Düzenle** ile değiştirilir.
+- Boş bellek azsa iş sırada bekler, altyazı atlanabilir.
+
 ## 6. Ağ / telefon proxy'si
 - Ayarlar → Ağ → **Telefonun adresini otomatik bul (önerilen)** açık kalsın. Telefonun IP'si değişse de uygulama
   yeni adresi kendisi bulur (en geç ~30 sn).

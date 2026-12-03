@@ -134,13 +134,15 @@ class GecmisEkrani(Sayfa):
         self._kayit = {}; self._kayit_ayar = {"yayincilar": {}, "kalite": "en_yuksek"}; self._gosterilen = ILK_ADET; self._iki = None; self._yoklaniyor = False; self._yukleniyor = False
         self._kurtarildi_bildirildi = set(); self._kayit_acik = False; self._iptal_edilen = set()
         self._ust_kur(); self._bosta_kur(); self._vod_kur(); self._indir_kur(); self._kayit_kur(); self._yerlestir(True); self.kok.addStretch(1)
-        self.t = QTimer(self); self.t.timeout.connect(self._yokla); depo.yayincilar_degisti.connect(lambda *_: self._secici_kur())
-        depo.durum_degisti.connect(lambda *_: self._canli_degisti()); self._secici_kur()
+        self.t = QTimer(self); self.t.timeout.connect(self._yokla); depo.yayincilar_degisti.connect(self._yay_degisti_sinyal)
+        depo.durum_degisti.connect(self._durum_degisti_sinyal); self._secici_kur()
 
     # ------------------------------------------------------------ sayfa kancaları
     def ac(self, yayinci=None, **kw):
         if yayinci and yayinci in self.depo.yayincilar: self.secici.sec(yayinci)
         self._sec(self.secici.secili())
+    def _yay_degisti_sinyal(self, *_): self._secici_kur()      # bağlı yöntem: sayfa bırakılınca bağlantı kendiliğinden kopar
+    def _durum_degisti_sinyal(self, *_): self._canli_degisti()
     def gorundu(self): self.t.start(2000); self._yokla()
     def gizlendi(self): self.t.stop()
     def showEvent(self, e): super().showEvent(e); self.t.start(2000)

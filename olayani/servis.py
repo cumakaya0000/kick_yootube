@@ -2353,7 +2353,15 @@ def onizleme_sahte_canli(sluglar):
 # ---------------------------------------------------------------- bağlantı (HEDEF E) + geçmiş yayınlar (HEDEF B) — servis_ek.py
 from .servis_ek import (baglanti_durumu, sabit_adres_kur, sabit_adrese_gec, sabit_adres_durumu, chat_bosluklari, ngrok_anahtari_kaydet, ngrok_anahtari_var_mi,  # noqa: E402,F401
                         gecmis_servislerini_baslat)
-from .gecmis import api as gecmis_api  # noqa: E402,F401
+
+
+def __getattr__(ad):
+    """gecmis_api tembel yüklenir: numpy/PIL/analiz zinciri açılışta belleğe girmesin (arayüz belleği)."""
+    if ad == "gecmis_api":
+        from .gecmis import api as _m
+        globals()["gecmis_api"] = _m
+        return _m
+    raise AttributeError(f"module {__name__!r} has no attribute {ad!r}")
 
 
 # ---------------------------------------------------------------- Kick hesabı / kurulum sihirbazı / Tailscale / sınırlar — servis_kurulum.py

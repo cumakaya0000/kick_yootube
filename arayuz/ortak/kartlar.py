@@ -12,9 +12,17 @@ from . import tema as T
 from . import bicim as B
 from .ikon import piksel
 from .bilesenler import (Avatar, Cip, Dugme, Elide, Iskelet0, Kart, Rozet, etiket, ikon_etiketi, Ayirac)
-from .grafik import HizGrafigi
+from .grafik_mini import MiniGrafik
 from .onizleme_kopru import kopru as _kopru
 from .avatar_gorsel import avatar_oku, avatar_sahne
+
+
+class _Icerik(QWidget):
+    """Sayfa içeriği: genişliği çocukların metnine göre oynamaz, görünümün tamamını (en çok ICERIK_EN_COK) ister."""
+    def sizeHint(self):
+        b = super().sizeHint()
+        b.setWidth(T.ICERIK_EN_COK)
+        return b
 
 
 class Sayfa(Ertele, QScrollArea):
@@ -28,7 +36,7 @@ class Sayfa(Ertele, QScrollArea):
         self.setWidgetResizable(True); self.setFrameShape(QFrame.NoFrame); self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sar = QWidget(); sar.setObjectName("SayfaSar"); sar.setStyleSheet("QWidget#SayfaSar{background:transparent;}")
         h = QHBoxLayout(sar); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
-        self.icerik = QWidget(); self.icerik.setMaximumWidth(T.ICERIK_EN_COK); self.icerik.setObjectName("SayfaIcerik")
+        self.icerik = _Icerik(); self.icerik.setMaximumWidth(T.ICERIK_EN_COK); self.icerik.setObjectName("SayfaIcerik")
         self.icerik.setStyleSheet("QWidget#SayfaIcerik{background:transparent;}")
         self.kok = QVBoxLayout(self.icerik); self.kok.setContentsMargins(24, 24, 24, 32); self.kok.setSpacing(T.S5)
         h.addWidget(self.icerik, 1, Qt.AlignHCenter); self.setWidget(sar)
@@ -199,7 +207,7 @@ class YayinciKarti(Ertele, Kart):
         self.baslik = Elide(""); self.baslik.setStyleSheet(f"{T.tip_qss('govde_k')}"); v.addWidget(self.baslik)
         self.alt = Elide(""); self.alt.setStyleSheet(f"color:{T.YAZI2}; {T.tip_qss('kucuk')}"); v.addWidget(self.alt)
         g = QHBoxLayout(); g.setSpacing(12)
-        self.graf = HizGrafigi("mini"); self.graf.setFixedHeight(56)
+        self.graf = MiniGrafik("mini"); self.graf.setFixedHeight(56)
         gl = QVBoxLayout(); gl.setSpacing(2); gl.addWidget(self.graf)
         zr = QHBoxLayout(); zr.setContentsMargins(0, 0, 0, 0); self.z_sol = etiket("", "mikro", T.YAZI3); self.z_sag = etiket("", "mikro", T.YAZI3)
         zr.addWidget(self.z_sol); zr.addStretch(1); zr.addWidget(self.z_sag); gl.addLayout(zr); g.addLayout(gl, 1)

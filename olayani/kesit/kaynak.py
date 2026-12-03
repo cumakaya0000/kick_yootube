@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-from .. import ag, sistem
+from .. import ag, bellek, sistem
 from ..kick_api import KOD
 from . import ortak
 
@@ -112,12 +112,36 @@ def al(sess, url, izinli=None, **kw):
 
 
 # ----------------------------------------------------------------------------------- yt-dlp (kütüphane)
+class _Ydl:
+    """YoutubeDL sarmalayıcı: `with` içindeyken yt_dlp modülü bellekten atılmaz (bellek.modulleri_birak)."""
+    def __init__(self, y):
+        self._y = y
+        self._k = bellek.kullanimda("yt_dlp")
+
+    def __enter__(self):
+        self._k.__enter__()
+        try:
+            return self._y.__enter__()
+        except BaseException:
+            self._k.__exit__(None, None, None)
+            raise
+
+    def __exit__(self, *a):
+        try:
+            return self._y.__exit__(*a)
+        finally:
+            self._k.__exit__(None, None, None)
+
+    def __getattr__(self, k):
+        return getattr(self._y, k)
+
+
 def _ydl(**ek):
     import yt_dlp
     o = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 30, "retries": 1,
          "extractor_retries": 1, "proxy": proxy()}       # "" = proxy yok ve ortam proxy'si de yok sayılır
     o.update(ek)
-    return yt_dlp.YoutubeDL(o)
+    return _Ydl(yt_dlp.YoutubeDL(o))
 
 
 def _ydl_hata(e):

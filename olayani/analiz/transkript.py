@@ -62,12 +62,24 @@ def ses_oku(yol):
     return np.frombuffer(r.stdout, dtype=np.float32)
 
 
-def cozumle(model, ses_yolu, baslangic_sn=0.0, dil=None, beam=None):
-    """-> [{'bas': VOD sn, 'bit': VOD sn, 'metin': str}] (baslangic_sn = ses dosyasının VOD'daki başlangıcı)."""
+def cozumle(model, ses_yolu, baslangic_sn=0.0, dil=None, beam=None, kelimeler=None):
+    """-> [{'bas': VOD sn, 'bit': VOD sn, 'metin': str}] (baslangic_sn = ses dosyasının VOD'daki başlangıcı).
+    kelimeler: liste verilirse kelime zamanları {b, e, k} da eklenir (dosya başına göre; oto edit altyazısı)."""
     a = _ayar()
+    ek = {} if kelimeler is None else {"word_timestamps": True}
     seg, _bilgi = model.transcribe(ses_oku(ses_yolu), language=dil or a["dil"], beam_size=beam or a["beam"], vad_filter=False,
-                                   condition_on_previous_text=False)
-    return [{"bas": baslangic_sn + s.start, "bit": baslangic_sn + s.end, "metin": s.text.strip()} for s in seg if s.text.strip()]
+                                   condition_on_previous_text=False, **ek)
+    out = []
+    for s in seg:
+        if s.text.strip():
+            out.append({"bas": baslangic_sn + s.start, "bit": baslangic_sn + s.end, "metin": s.text.strip()})
+        if kelimeler is None or (getattr(s, "no_speech_prob", 0) > 0.6 and getattr(s, "avg_logprob", 0) < -1.0):
+            continue
+        for w in s.words or []:
+            k = w.word.strip()
+            if k and w.end > w.start:
+                kelimeler.append({"b": round(float(w.start), 3), "e": round(float(w.end), 3), "k": k})
+    return out
 
 
 def saat(sn):

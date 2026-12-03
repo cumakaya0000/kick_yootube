@@ -480,6 +480,8 @@ class Tutucu:
             if time.time() - son < self.ayar["saglik_sn"]:
                 continue
             son = time.time()
+            from . import bellek
+            bellek.buda()          # sağlık turu başına bir kez: serbest sayfaları geri ver
             self.kayip_say()
             if not self.saglayici.calisiyor_mu():
                 log.warning("tünel süreci durmuş, yeniden açılıyor")
@@ -560,6 +562,8 @@ class Tutucu:
 
 def main():
     os.umask(0o077)
+    from . import bellek
+    bellek.arena_sinirla(2)
     from .izin import duzelt
     duzelt(olustur=True)
     from logging.handlers import RotatingFileHandler

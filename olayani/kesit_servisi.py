@@ -11,6 +11,8 @@ from logging.handlers import RotatingFileHandler
 
 def main():
     os.umask(0o077)
+    from . import bellek
+    bellek.arena_sinirla(2)
     from .oncelik import surec_dusur
     surec_dusur(10)               # arka plan işi: yt-dlp/ffmpeg çocukları da miras alır; chat dinleyiciyi etkilemez
     for k in [k for k in os.environ if k.lower() in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")]:

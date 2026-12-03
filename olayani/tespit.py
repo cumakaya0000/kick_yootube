@@ -7,9 +7,11 @@ Sinyal 2 — klip linki: `klip_pencere_sn` içinde `klip_esik` kadar klip linki 
   olmasa da aday olarak listelenir. Her adayda olay sonrası paylaşılan klip linki sayısı gösterilir.
 Dinleyicinin kapalı olduğu aralıklar (`bosluk_sn` boyunca hiç mesaj yok) normal hıza katılmaz.
 """
+import bisect
 import json
 import math
 import time
+from array import array
 from collections import Counter
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -67,26 +69,94 @@ def _satirlar(dosya, kesim, zaman_al):
                 yield satir.decode("utf-8", "replace")
 
 
+class MesajDizisi:
+    """Zamana göre sıralı [(unix, nick, içerik)] — bellekte sıkıştırılmış (zaman array('d'), metinler tek bayt bloğunda).
+    Liste gibi davranır: len, m[i] -> (t, nick, içerik), for t, nick, icerik in m. `.t` = zaman dizisi (hızlı hesap için)."""
+    __slots__ = ("t", "_u", "_b")
+
+    def __init__(self, zamanlar, uclar, blok):
+        self.t, self._u, self._b = zamanlar, uclar, blok
+
+    def __len__(self):
+        return len(self.t)
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[k] for k in range(*i.indices(len(self.t)))]
+        if i < 0:
+            i += len(self.t)
+        if not 0 <= i < len(self.t):
+            raise IndexError(i)
+        a = self._u[2 * i - 1] if i else 0
+        b, c = self._u[2 * i], self._u[2 * i + 1]
+        return (self.t[i], self._b[a:b].decode("utf-8", "surrogatepass"), self._b[b:c].decode("utf-8", "surrogatepass"))
+
+    def __iter__(self):
+        for i in range(len(self.t)):
+            yield self[i]
+
+
+def _mesaj_dizisi(kayitlar):
+    """kayitlar: (t, nick, içerik) üreteci. Eski `sorted(list)` ile AYNI sıra: önce zaman, eşit zamanda (nick, içerik)."""
+    t, u, blok = array("d"), array("I"), bytearray()
+    for z, nick, icerik in kayitlar:
+        t.append(z)
+        blok += nick.encode("utf-8", "surrogatepass")
+        u.append(len(blok))
+        blok += icerik.encode("utf-8", "surrogatepass")
+        u.append(len(blok))
+    sirali = all(t[i] < t[i + 1] for i in range(len(t) - 1))
+    if sirali:
+        return MesajDizisi(t, u, blok)
+    ham = MesajDizisi(t, u, blok)
+    sira = sorted(range(len(t)), key=t.__getitem__)
+    i = 0
+    while i < len(sira):                      # eşit zamanlı seri: (nick, içerik) sırası
+        j = i + 1
+        while j < len(sira) and t[sira[j]] == t[sira[i]]:
+            j += 1
+        if j - i > 1:
+            sira[i:j] = sorted(sira[i:j], key=lambda k: ham[k][1:])
+        i = j
+    t2, u2, blok2 = array("d"), array("I"), bytearray()
+    for k in sira:
+        z, nick, icerik = ham[k]
+        t2.append(z)
+        blok2 += nick.encode("utf-8", "surrogatepass")
+        u2.append(len(blok2))
+        blok2 += icerik.encode("utf-8", "surrogatepass")
+        u2.append(len(blok2))
+    return MesajDizisi(t2, u2, blok2)
+
+
+def _zamanlar(msj):
+    t = getattr(msj, "t", None)
+    return t if t is not None else [m[0] for m in msj]
+
+
 def mesajlari_oku(yayinci, son_sn=None):
-    """[(unix_zaman, nick, içerik), ...] zamana göre sıralı. son_sn verilirse sadece o kadar eski veri (canlı tespit için hızlı)."""
-    msj = []
+    """Zamana göre sıralı [(unix_zaman, nick, içerik), ...] (MesajDizisi: liste gibi, ama bellekte ~6 kat küçük).
+    son_sn verilirse sadece o kadar eski veri (canlı tespit için hızlı)."""
     kesim = time.time() - son_sn if son_sn else 0
     from .izin import guvenli_slug
     yayinci = guvenli_slug(yayinci)
-    for dosya in _dosyalar(KOK / "data" / "chat_logs" / yayinci, son_sn):
-        for satir in _satirlar(dosya, kesim, lambda k: _zaman(k["veri"]["created_at"])):
-            k = saglam.json_satir(satir, dosya)
-            if not isinstance(k, dict) or k.get("olay") != "chat.message.sent":
-                continue
-            try:
-                v = k["veri"]
-                t = _zaman(v["created_at"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            if t >= kesim:
-                msj.append((t, (v.get("sender") or {}).get("username", ""), v.get("content") or ""))
-    msj.sort()
-    return msj
+
+    def uret():
+        for dosya in _dosyalar(KOK / "data" / "chat_logs" / yayinci, son_sn):
+            for satir in _satirlar(dosya, kesim, lambda k: _zaman(k["veri"]["created_at"])):
+                k = saglam.json_satir(satir, dosya)
+                if not isinstance(k, dict) or k.get("olay") != "chat.message.sent":
+                    continue
+                try:
+                    v = k["veri"]
+                    t = _zaman(v["created_at"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if t >= kesim:
+                    nick = (v.get("sender") or {}).get("username", "")
+                    yield (t, nick if isinstance(nick, str) else str(nick),
+                           v.get("content") if isinstance(v.get("content"), str) else str(v.get("content") or ""))
+    return _mesaj_dizisi(uret())
 
 
 def klipleri_oku(yayinci, son_sn=None):
@@ -125,14 +195,15 @@ def tespit_et(yayinci, a=None, son_sn=None):
     if not msj:
         return []
     W = int(a["pencere_sn"])
-    t0 = int(msj[0][0])
-    n = int(msj[-1][0]) - t0 + 1
+    zam = _zamanlar(msj)
+    t0 = int(zam[0])
+    n = int(zam[-1]) - t0 + 1
     sayi = [0] * n
-    for t, _, _ in msj:
+    for t in zam:
         sayi[int(t) - t0] += 1
     # Kayıtlı (dinleyici açık) saniyeler: iki mesaj arası >= bosluk_sn ise aradaki saniyeler kayıt dışı
     kayitli = [True] * n
-    for (ta, _, _), (tb, _, _) in zip(msj, msj[1:]):
+    for ta, tb in zip(zam, zam[1:]):
         if tb - ta >= a["bosluk_sn"]:
             for s in range(int(ta) - t0 + 1, int(tb) - t0):
                 kayitli[s] = False
@@ -217,7 +288,7 @@ def tespit_et(yayinci, a=None, son_sn=None):
     for c in adaylar:
         c["yayinci"] = yayinci
         bas, son = c["an"] - a["once_sn"], c["an"] + a["sonra_sn"]
-        pencere = [m for m in msj if bas <= m[0] <= son]
+        pencere = [msj[k] for k in range(bisect.bisect_left(zam, bas), bisect.bisect_right(zam, son))]
         c["pencere_mesaj"] = len(pencere)
         c["en_cok"] = Counter(m[2] for m in pencere).most_common(5)
         kl = [k for k in klipler if bas <= k[0] <= c["an"] + a["klip_sonra_sn"]]
@@ -246,7 +317,7 @@ def hiz_normale_donus(msj, an, a=None, ara_sn=60, kal_sn=5):
     bas = s0 - N - W
     n = N + W + int(ara_sn) + int(kal_sn) + 1
     sayi = [0] * n
-    for t, _, _ in msj:
+    for t in _zamanlar(msj):
         i = int(t) - bas
         if 0 <= i < n:
             sayi[i] += 1
@@ -261,7 +332,7 @@ def hiz_normale_donus(msj, an, a=None, ara_sn=60, kal_sn=5):
     m_o = sum(orn) / len(orn)
     sapma = math.sqrt(sum((x - m_o) ** 2 for x in orn) / len(orn))
     esik = ort + max(sapma, 0.25 * ort)
-    son_msj = int(max((t for t, _, _ in msj), default=0)) - bas      # bundan sonrası kayıtta YOK (bilinmiyor), "0 mesaj" değil
+    son_msj = int(max(_zamanlar(msj), default=0)) - bas      # bundan sonrası kayıtta YOK (bilinmiyor), "0 mesaj" değil
     son = min(i0 + int(ara_sn), son_msj)
     sonuc = {"an": None, "tepe_an": None, "taban": round(ort, 3), "sapma": round(sapma, 3), "esik": round(esik, 3), "neden": ""}
     if sum(sayi[i0:son + 1]) == 0:

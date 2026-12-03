@@ -15,7 +15,7 @@ from .kapak import olay_sn_oku
 from .taslak import yorum_yerlesim
 from .arac import KOK as KOK_CFG
 
-SURUM = 1
+SURUM = 2
 _KILIT = threading.Lock()   # tek iş
 
 VARSAYILAN = {
@@ -23,13 +23,17 @@ VARSAYILAN = {
     "genislik": 1080, "yukseklik": 1920,
     "crf": 17, "preset": "medium", "ses_bit_hizi": "256k",
     "kanca_sn": [1.0, 2.0],
+    "kanca_kaynak": "tepki",         # "tepki" (ses tepesi, VARSAYILAN) | "kanca_ani" (neden_olay.json saniyesi)
+    "son_alan_sn": 2.5,              # 0..6; 0 = son alan yok. Yalnız "sirali" modda yorum sayısına göre uzayabilir
     "min_toplam_sn": 15.0,
     "ana_maks_sn": 40.0,
     "gecis_ses_sn": 0.02,            # kesim noktalarında ses tık önleyici ince geçiş
     "bosluk": {"aktif": True, "min_sn": 0.8, "pay_sn": 0.12, "olay_once_sn": 4.0, "olay_sonra_sn": 3.0, "esik_db": None},
     "zoom": {"aktif": True, "oran": [0.05, 0.08], "sure_sn": [1.6, 2.2], "rampa_sn": 0.45, "en_cok": 3},
     "altyazi": {"aktif": True, "kelime_en_az": 2, "kelime_en_cok": 4, "boyut": 64, "kelimeler": None},
-    "yorum": {"aktif": True, "ilk_sn": [0.3, 0.5], "aralik_sn": [0.5, 0.75], "son_ek_sn": 1.2, "en_cok": 8, "klasor": None},
+    "yorum": {"aktif": True, "mod": "yagmur",    # "yagmur" | "sirali" (eski alt alta) | "yok" (son alan boş, tepki tekrar eder); aktif=False = "yok"
+              "ses": True, "dolsun": True, "tohum": None, "yagmur_klasor": None,
+              "ilk_sn": [0.3, 0.5], "aralik_sn": [0.5, 0.75], "son_ek_sn": 1.2, "en_cok": 8, "klasor": None},
     "yuz_kutusu": None,              # elle: {"x","y","w","h"} piksel ya da 0-1 oran; "yok" -> yüz kamerası yok say
     "yuz_ara": True,
     "zorla": False,                  # güncel çıktı olsa da yeniden üret
@@ -71,6 +75,13 @@ def config_varsayilani():
                                                                           or type(x) is type(VARSAYILAN[bol][k]) or (isinstance(x, (int, float)) and not isinstance(x, bool) and isinstance(VARSAYILAN[bol][k], (int, float))))}
             if ok:
                 out[bol] = ok
+    sa = c.get("son_alan_sn")
+    if isinstance(sa, (int, float)) and not isinstance(sa, bool) and 0 <= sa <= 6:
+        out["son_alan_sn"] = float(sa)
+    if c.get("kanca_kaynak") in ("tepki", "kanca_ani"):
+        out["kanca_kaynak"] = c["kanca_kaynak"]
+    if isinstance(out.get("yorum"), dict) and out["yorum"].get("mod") not in (None, "yagmur", "sirali", "yok"):
+        out["yorum"].pop("mod")
     k = c.get("kanca")
     k = k.get("sn") if isinstance(k, dict) else k
     if isinstance(k, (int, float)) and not isinstance(k, bool):
@@ -82,7 +93,14 @@ def config_varsayilani():
 
 def ayar_birlestir(ek=None):
     """VARSAYILAN < config.yaml oto_edit < çağrıdaki ek."""
-    return _birlestir(_birlestir(copy.deepcopy(VARSAYILAN), config_varsayilani()), ek)
+    a = _birlestir(_birlestir(copy.deepcopy(VARSAYILAN), config_varsayilani()), ek)
+    y = a["yorum"]
+    if not y.get("aktif", True) or y.get("mod") not in ("yagmur", "sirali", "yok"):
+        y["mod"] = "yok" if not y.get("aktif", True) else "yagmur"
+    a["son_alan_sn"] = max(0.0, min(6.0, float(a.get("son_alan_sn") or 0.0)))
+    if a.get("kanca_kaynak") not in ("tepki", "kanca_ani"):
+        a["kanca_kaynak"] = "tepki"
+    return a
 
 
 def _json(p):
@@ -143,6 +161,15 @@ def plan_kur(D, kare, tepki, olay_sn, hook_sn, db, adim, kelimeler, a, rng, yoru
     hook_kaynak = "neden_olay" if hook_sn is not None else "tepki"
     hc = hook_sn if hook_sn is not None else tepki.get("tepe_sn", t0)
     hs = max(0.0, hc - 0.4)
+    if hook_sn is None and db:
+        # tepki kancası sessiz anla başlamasın: tepeden geriye bak, sessizleşen son noktadan hemen sonra başla
+        tp = int(hc / adim)
+        seviye = max(db[max(0, tp - 2):tp + 6] or [-60.0])
+        hs = max(0.0, hc - 0.25)
+        for i in range(min(tp, len(db) - 1), max(0, tp - int(1.2 / adim)) - 1, -1):
+            if db[i] < seviye - 14:
+                hs = max(0.0, (i + 1) * adim - 0.05)
+                break
     he = min(D, hs + hd)
     hs = max(0.0, he - hd)
     hd = he - hs
@@ -156,7 +183,17 @@ def plan_kur(D, kare, tepki, olay_sn, hook_sn, db, adim, kelimeler, a, rng, yoru
     # tepki tekrar (kuyruk)
     y = a["yorum"]
     ilk, aralik = rng.uniform(*y["ilk_sn"]), rng.uniform(*y["aralik_sn"])
-    C = max(d, ilk + (yorum_sayisi - 1) * aralik + y["son_ek_sn"]) if yorum_sayisi else d
+    mod = y.get("mod", "sirali")
+    kb = t0
+    if mod == "sirali":
+        C = max(d, ilk + (yorum_sayisi - 1) * aralik + y["son_ek_sn"]) if yorum_sayisi else d
+    else:
+        # son alan: tepki klibi kısaysa kaynak doğal sürsün (donuk kare yalnız kaynak bitince); kaynak yetmezse başlangıç geri alınır
+        C = float(a.get("son_alan_sn", 2.5))
+        if C > 0:
+            if kb + C > D:
+                kb = max(0.0, D - C)
+            C = min(C, D - kb)
     # boşluk kesimi
     koru = [(t0 - 1.0, t1 + 1.0)]
     if olay_sn is not None:
@@ -190,10 +227,12 @@ def plan_kur(D, kare, tepki, olay_sn, hook_sn, db, adim, kelimeler, a, rng, yoru
             os_, oe = _bos.kaynaktan_cikti(parcalar, s), _bos.kaynaktan_cikti(parcalar, min(e, m1))
             if os_ is not None and oe is not None and oe - os_ > 0.8:
                 zoomlar["ana"].append((os_, oe, A, rp))
-        zoomlar["kuyruk"].append((0.15, 0.15 + max(sur(), d), oran(), rp))
+        zq = (0.15, 0.15 + max(sur(), d), oran(), rp)
+        if C > 0.6:
+            zoomlar["kuyruk"].append((zq[0], min(zq[1], C), zq[2], zq[3]))
     return {"kanca": {"kaynak": hook_kaynak, "saniye": round(hc, 2), "bas": round(hs, 3), "bit": round(he, 3), "sure": round(hd, 3)},
             "ana": {"pencere": [round(m0, 3), round(m1, 3)], "parcalar": parcalar, "kesilen": kesilen, "sure": round(ana_sure, 3)},
-            "kuyruk": {"bas": round(t0, 3), "sure": round(C, 3), "yorum_ilk_sn": round(ilk, 3), "yorum_aralik_sn": round(aralik, 3)},
+            "kuyruk": {"bas": round(kb, 3), "sure": round(C, 3), "mod": mod if C > 0 else "yok", "yorum_ilk_sn": round(ilk, 3), "yorum_aralik_sn": round(aralik, 3)},
             "zoom": zoomlar, "toplam": round(hd + ana_sure + C, 3)}
 
 
@@ -254,20 +293,28 @@ def filtre_kur(ctx, plan, yer_png, ses_var):
     sel = "+".join(f"gte(t,{a-eps:.4f})*lt(t,{b-eps:.4f})" for a, b in an_["parcalar"])
     f.append(f"[0:v]fps={F},select='{sel}',setpts=N/({F})/TB[av]")
     yerlesim("av", "A", zoom_ifade(plan["zoom"]["ana"]))
-    # --- kuyruk (girdi 2) ---
-    pad = max(0.0, kq["bas"] + kq["sure"] - ctx["D"]) + 0.2
-    f.append(f"[2:v]setpts=PTS-STARTPTS,fps={F},tpad=stop_mode=clone:stop_duration={pad:.2f},trim=duration={kq['sure']:.3f},setpts=PTS-STARTPTS[qv]")
-    yerlesim("qv", "Q", zoom_ifade(plan["zoom"]["kuyruk"]))
+    # --- kuyruk / son alan (girdi 2) ---
+    kuyruk_var = kq["sure"] > 0.05
     cur = "Q"
     gir = ctx["yorum_giris"]
-    for i, y in enumerate(yer_png):
+    if kuyruk_var:
+        pad = max(0.0, kq["bas"] + kq["sure"] - ctx["D"]) + 0.2
+        f.append(f"[2:v]setpts=PTS-STARTPTS,fps={F},tpad=stop_mode=clone:stop_duration={pad:.2f},trim=duration={kq['sure']:.3f},setpts=PTS-STARTPTS[qv]")
+        yerlesim("qv", "Q", zoom_ifade(plan["zoom"]["kuyruk"]))
+    if kuyruk_var and ctx.get("yagmur"):
+        L = ctx["yagmur"]
+        f.append(f"[{L}:v]format=rgba,setpts=PTS-STARTPTS[yl]")
+        f.append("[Q][yl]overlay=0:0:format=auto:eof_action=pass,format=yuv420p[Qy]")
+        cur = "Qy"
+    for i, y in enumerate([] if ctx.get("yagmur") or not kuyruk_var else yer_png):
         T = kq["yorum_ilk_sn"] + i * kq["yorum_aralik_sn"]
         f.append(f"[{3+i}:v]format=rgba,scale={y['w']}:{y['h']},loop=loop=-1:size=1,setpts=N/({F})/TB,"
                  f"trim=duration={kq['sure']+1:.2f},fade=in:st={T:.2f}:d={gir}:alpha=1[c{i}]")
         f.append(f"[{cur}][c{i}]overlay=x='(W-w)/2':y='{y['y']}-{ctx['yorum_kayma']}*max(0,1-(t-{T:.2f})/{gir})':"
                  f"enable='gte(t,{T:.2f})':format=auto[m{i}]")
         cur = f"m{i}"
-    f.append(f"[{cur}]format=yuv420p[Qf]")
+    if kuyruk_var:
+        f.append(f"[{cur}]format=yuv420p[Qf]")
     # --- ses ---
     if ses_var:
         fmt = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
@@ -283,11 +330,18 @@ def filtre_kur(ctx, plan, yer_png, ses_var):
             for i, (a, b) in enumerate(an_["parcalar"]):
                 f.append(f"[s{i}]atrim={a:.4f}:{b:.4f},asetpts=PTS-STARTPTS,afade=t=in:d={g},afade=t=out:st={max(0, b-a-g):.4f}:d={g}[p{i}]")
             f.append("".join(f"[p{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[aa]")
-        f.append(f"[2:a]{fmt},asetpts=PTS-STARTPTS,apad,atrim=duration={kq['sure']:.3f},asetpts=PTS-STARTPTS,"
-                 f"afade=t=in:d={g},afade=t=out:st={max(0, kq['sure']-g):.3f}:d=0.08[qa]")
-        f.append("[K][ka][A][aa][Qf][qa]concat=n=3:v=1:a=1[cv][aout]")
+        if kuyruk_var:
+            qa = "qa0" if ctx.get("yagmur_ses") else "qa"
+            f.append(f"[2:a]{fmt},asetpts=PTS-STARTPTS,apad,atrim=duration={kq['sure']:.3f},asetpts=PTS-STARTPTS,"
+                     f"afade=t=in:d={g},afade=t=out:st={max(0, kq['sure']-g):.3f}:d=0.08[{qa}]")
+            if ctx.get("yagmur_ses"):
+                f.append(f"[{ctx['yagmur']}:a]{fmt},asetpts=PTS-STARTPTS,apad,atrim=duration={kq['sure']:.3f},asetpts=PTS-STARTPTS[tk]")
+                f.append("[qa0][tk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[qa]")
+            f.append("[K][ka][A][aa][Qf][qa]concat=n=3:v=1:a=1[cv][aout]")
+        else:
+            f.append("[K][ka][A][aa]concat=n=2:v=1:a=1[cv][aout]")
     else:
-        f.append("[K][A][Qf]concat=n=3:v=1:a=0[cv]")
+        f.append("[K][A][Qf]concat=n=3:v=1:a=0[cv]" if kuyruk_var else "[K][A]concat=n=2:v=1:a=0[cv]")
     son = "cv"
     if ctx.get("ass"):
         f.append(f"[cv]ass='{ctx['ass']}'[vout]")
@@ -298,13 +352,17 @@ def filtre_kur(ctx, plan, yer_png, ses_var):
 
 # ---------- servis ----------
 
-def _tepki_oku(klasor, kesit, bilgi, db, adim, a_tepki):
+def _tepki_oku(klasor, kesit, bilgi, db, adim, a_tepki, olay_sn=None):
+    """Ses varsa kesitin KENDİ ses tepesi (kesit başı sessizliği aday değil; olay anı biliniyorsa onun çevresi: -14..+8 sn).
+    Ses yoksa uretim_medya.json'daki tepki, o da yoksa varsayılan."""
+    if db:
+        aralik = (max(0.0, olay_sn - 14.0), olay_sn + 8.0) if olay_sn is not None else None
+        t = _tepki.tepki_bul(db, adim, a_tepki["sure_sn"], a_tepki["onceki_sn"], a_tepki["sicrama_agirlik"], a_tepki["onset_pay_sn"],
+                             a_tepki.get("bas_min_sn", 2.0), aralik)
+        return t, "ses analizi (olay çevresi)" if aralik else "ses analizi"
     j = _json(Path(klasor) / "uretim_medya.json").get("tepki") or {}
     if isinstance(j.get("baslangic_sn"), (int, float)) and isinstance(j.get("bitis_sn"), (int, float)):
         return {"baslangic_sn": j["baslangic_sn"], "bitis_sn": j["bitis_sn"], "tepe_sn": j.get("tepe_sn", j["baslangic_sn"] + 0.25)}, "uretim_medya.json"
-    if db:
-        t = _tepki.tepki_bul(db, adim, a_tepki["sure_sn"], a_tepki["onceki_sn"], a_tepki["sicrama_agirlik"], a_tepki["onset_pay_sn"])
-        return t, "ses analizi"
     return {"baslangic_sn": 0.0, "bitis_sn": min(1.5, bilgi["sure_sn"]), "tepe_sn": 0.3}, "varsayılan (ses yok)"
 
 
@@ -329,7 +387,7 @@ def _guncel_mi(klasor, anahtar):
     if d.get("anahtar") != anahtar or d.get("durum") != "tamam":
         return False
     mt = mp4.stat().st_mtime
-    girdi = [Path(klasor) / "kesit.mp4"] + list((Path(klasor) / "yorumlar").glob("*.png"))
+    girdi = [Path(klasor) / "kesit.mp4"] + list((Path(klasor) / "yorumlar").glob("*.png")) + list((Path(klasor) / "yorumlar" / "yagmur").glob("*.png"))
     return all(p.stat().st_mtime <= mt for p in girdi if p.exists())
 
 
@@ -402,9 +460,11 @@ def _uret(klasor, a, ilerleme):
         if bilgi["ses"]:
             db = _tepki.enerji_serisi(kesit, adim)
         from .ayar import AYAR
-        tepki, tepki_kaynak = _tepki_oku(klasor, kesit, bilgi, db, adim, AYAR["tepki"])
         olay_sn = olay_sn_oku(klasor)
+        tepki, tepki_kaynak = _tepki_oku(klasor, kesit, bilgi, db, adim, AYAR["tepki"], olay_sn)
         hook_sn, hook_metin = _hook_oku(klasor, D)
+        if a["kanca_kaynak"] != "kanca_ani":
+            hook_sn = None
         # 2) kelimeler (altyazı + konuşma var mı)
         kelimeler, k_not = [], "kapalı"
         if a["altyazi"]["aktif"] and bilgi["ses"]:
@@ -431,8 +491,20 @@ def _uret(klasor, a, ilerleme):
         # 4) plan
         iptal_kontrol()
         bildir("plan", 24)
-        yk = a["yorum"]["klasor"] or (klasor / "yorumlar")
-        pngler = sorted(Path(yk).glob("*.png"))[: a["yorum"]["en_cok"]] if a["yorum"]["aktif"] and Path(yk).is_dir() else []
+        mod = a["yorum"]["mod"]
+        pngler = []
+        if mod == "yagmur":
+            yd = Path(a["yorum"]["yagmur_klasor"] or (klasor / "yorumlar" / "yagmur"))
+            pngler = sorted(yd.glob("*.png")) if yd.is_dir() else []
+            if not pngler:
+                pngler = sorted((klasor / "yorumlar").glob("*.png"))
+            if not pngler:
+                mod = "yok"
+                sonuc["uyarilar"].append("yorum PNG'si yok: yağmur yerine son alan boş (tepki tekrar)")
+        elif mod == "sirali":
+            yk = a["yorum"]["klasor"] or (klasor / "yorumlar")
+            pngler = sorted(Path(yk).glob("*.png"))[: a["yorum"]["en_cok"]] if Path(yk).is_dir() else []
+        a = {**a, "yorum": {**a["yorum"], "mod": mod}}
         plan = plan_kur(D, 1.0 / fps_f, tepki, olay_sn, hook_sn, db, adim, kelimeler, a, rng, len(pngler))
         if plan["toplam"] < a["min_toplam_sn"] - 0.5:
             sonuc["uyarilar"].append(f"toplam {plan['toplam']} sn < {a['min_toplam_sn']} (kaynak kısa)")
@@ -446,7 +518,9 @@ def _uret(klasor, a, ilerleme):
         yorum_ay = {"dikey_yorum_ust": yer["yorum_ust_kamerali"] if kutu else yer["yorum_ust_yatay"],
                     "dikey_yorum_alt": yer["yorum_alt_kamerali"] if kutu else yer["yorum_alt_yatay"],
                     "yorum_maks_genislik": yer["yorum_maks_genislik"], "yorum_aralik_px": yer["yorum_aralik_px"]}
-        yer_png = yorum_yerlesim(pngler, yorum_ay, True)
+        yer_png = yorum_yerlesim(pngler, yorum_ay, True) if mod == "sirali" and pngler else []
+        yagmur_bilgi, katman_yol = None, klasor / "oto_edit.yagmur.gecici.mov"
+        ses_yagmur = bool(a["yorum"]["ses"]) and bool(bilgi["ses"])
         # 5) altyazı (ASS) — çıktı zamanına eşle
         parcalar_alt, kanca_o, ana_o = [], plan["kanca"], plan["ana"]
         ass_yolu = None
@@ -470,10 +544,22 @@ def _uret(klasor, a, ilerleme):
         ses_var = bool(bilgi["ses"])
         kq, kn = plan["kuyruk"], plan["kanca"]
 
+        if mod == "yagmur" and plan["kuyruk"]["sure"] > 0.05:
+            from . import yagmur as _yg
+            iptal_kontrol()
+            bildir("yorum_yagmuru", 26)
+            yt = a["yorum"]["tohum"] if a["yorum"]["tohum"] is not None else seed
+            yagmur_bilgi = _yg.katman_uret(pngler, katman_yol, plan["kuyruk"]["sure"] + 0.15, v["fps_kesir"], yt, a["yorum"]["dolsun"],
+                                           ses_yagmur, G, Y, iptal_kontrol=iptal_kontrol)
+            ctx["yagmur"] = 3
+            ctx["yagmur_ses"] = ses_yagmur
+
         def komut(nv):
             girdi = ["-threads", "2", "-f", "mov", "-i", str(kesit),
                      "-threads", "2", "-ss", f"{kn['bas']:.3f}", "-t", f"{kn['sure']+0.1:.3f}", "-f", "mov", "-i", str(kesit),
                      "-threads", "2", "-ss", f"{kq['bas']:.3f}", "-t", f"{min(kq['sure'], max(0.1, D-kq['bas']))+0.1:.3f}", "-f", "mov", "-i", str(kesit)]
+            if ctx.get("yagmur"):
+                girdi += ["-i", str(katman_yol)]
             for y in yer_png:
                 girdi += ["-i", y["png"]]
             c = girdi + ["-filter_complex_threads", "2", "-filter_complex", filtre_kur(ctx, plan, yer_png, ses_var), "-map", "[vout]"]
@@ -495,6 +581,7 @@ def _uret(klasor, a, ilerleme):
         if (ov["genislik"], ov["yukseklik"]) != (G, Y) or abs(out["sure_sn"] - sure) > 0.8:
             raise RuntimeError(f"doğrulama: beklenmeyen çıktı {dog} (beklenen {G}x{Y}, {sure:.1f} sn)")
         os.replace(hedef_g, klasor / "oto_edit.mp4")
+        katman_yol.unlink(missing_ok=True)
         z = lambda ad, liste: [{"bolum": ad, "bas_sn": round(s, 2), "bit_sn": round(e, 2), "oran": round(A, 3)} for s, e, A, _r in liste]
         sonuc.update({
             "durum": "tamam", "dosya": str(klasor / "oto_edit.mp4"), "sure_sn": out["sure_sn"], "dogrulama": dog,
@@ -502,7 +589,7 @@ def _uret(klasor, a, ilerleme):
             "kanca": {**plan["kanca"], "metin": hook_metin},
             "bolumler": [{"ad": "kanca", "kaynak_bas": kn["bas"], "kaynak_bit": kn["bit"], "cikti_bas": 0.0, "cikti_bit": kn["sure"]},
                          {"ad": "olay", "kaynak_pencere": ana_o["pencere"], "cikti_bas": kn["sure"], "cikti_bit": round(kn["sure"] + ana_o["sure"], 3)},
-                         {"ad": "tepki_yorum", "kaynak_bas": kq["bas"], "cikti_bas": round(kn["sure"] + ana_o["sure"], 3), "cikti_bit": plan["toplam"]}],
+                         {"ad": "son_alan", "mod": kq["mod"], "kaynak_bas": kq["bas"], "cikti_bas": round(kn["sure"] + ana_o["sure"], 3), "cikti_bit": plan["toplam"]}],
             "kesimler": ana_o["kesilen"], "tutulan_parcalar": ana_o["parcalar"],
             "zoom": z("kanca", plan["zoom"]["kanca"]) + z("olay", plan["zoom"]["ana"]) + z("tepki_yorum", plan["zoom"]["kuyruk"]),
             "altyazi": {"durum": k_not, "kelime": len(kelimeler), "grup": len(parcalar_alt), "dosya": ass_yolu,
@@ -510,8 +597,13 @@ def _uret(klasor, a, ilerleme):
             "yerlesim": {"tur": "dikey kaynak" if dikey else ("yuz_kamerali" if kutu else "yatay_bulanik"),
                          "yuz_kutusu": kutu, "yuz_kutusu_kaynak": k_kaynak,
                          "kamera_blogu": ctx.get("kamera"), "tuval": [G, Y]},
-            "yorumlar": [{"png": Path(y["png"]).name, "y": y["y"], "dusus_sn": round(kn["sure"] + ana_o["sure"] + kq["yorum_ilk_sn"] + i * kq["yorum_aralik_sn"], 2)}
-                         for i, y in enumerate(yer_png)],
+            "yorum_yagmuru": ({"tohum": a["yorum"]["tohum"] if a["yorum"]["tohum"] is not None else seed, "adet": yagmur_bilgi["adet"],
+                               "kaplama": yagmur_bilgi["kaplama"], "kaplama_plan": yagmur_bilgi["kaplama_plan"], "son_alan_sn": kq["sure"],
+                               "ses": ses_yagmur} if yagmur_bilgi else None),
+            "yorumlar": ([{"png": pngler[l["i"]].name, "dusus_sn": round(kn["sure"] + ana_o["sure"] + l["t"], 2), "yon": l["yon"], "aci": l["aci"]}
+                          for l in yagmur_bilgi["plan"]] if yagmur_bilgi else
+                         [{"png": Path(y["png"]).name, "y": y["y"], "dusus_sn": round(kn["sure"] + ana_o["sure"] + kq["yorum_ilk_sn"] + i * kq["yorum_aralik_sn"], 2)}
+                          for i, y in enumerate(yer_png)]),
             "kodlayici": "nvenc" if "nvenc" in " ".join(video_kodlayici(1, "veryfast", True)) else "libx264",
             "ayar": ayar_ozet,
         })
@@ -519,6 +611,7 @@ def _uret(klasor, a, ilerleme):
     except Iptal:
         log(f"oto_edit {klasor.name}: iptal edildi")
         (klasor / "oto_edit.gecici.mp4").unlink(missing_ok=True)
+        (klasor / "oto_edit.yagmur.gecici.mov").unlink(missing_ok=True)
         (klasor / "oto_edit_kelimeler.gecici").unlink(missing_ok=True)
         for y in ass_yazildi:
             Path(y).unlink(missing_ok=True)
@@ -527,6 +620,7 @@ def _uret(klasor, a, ilerleme):
         log(f"oto_edit HATA {klasor}: {e}")
         sonuc["hatalar"].append(str(e)[:400])
         (klasor / "oto_edit.gecici.mp4").unlink(missing_ok=True)
+        (klasor / "oto_edit.yagmur.gecici.mov").unlink(missing_ok=True)
         return bitir("hata")
 
 

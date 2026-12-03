@@ -1,0 +1,42 @@
+{
+ "elraenn": [
+  {"tur": "youtube", "ad": "YouTube", "url": "https://www.youtube.com/Elraenn"},
+  {"tur": "kick", "ad": "Kick", "url": "https://kick.com/elraenn"},
+  {"tur": "instagram", "ad": "Instagram", "url": "https://www.instagram.com/tugkangonultas"}
+ ],
+ "rraenee": [
+  {"tur": "youtube", "ad": "YouTube", "url": "https://www.youtube.com/@rraenee"},
+  {"tur": "kick", "ad": "Kick", "url": "https://kick.com/rraenee"},
+  {"tur": "instagram", "ad": "Instagram", "url": "https://www.instagram.com/rraenee"},
+  {"tur": "x", "ad": "X", "url": "https://x.com/rraenee"},
+  {"tur": "discord", "ad": "Discord", "url": "https://discord.gg/rraenee"}
+ ],
+ "pintipanda": [
+  {"tur": "youtube", "ad": "YouTube", "url": "https://www.youtube.com/c/pintipandatv"},
+  {"tur": "kick", "ad": "Kick", "url": "https://kick.com/pintipanda"},
+  {"tur": "instagram", "ad": "Instagram", "url": "https://www.instagram.com/pintipanda"},
+  {"tur": "x", "ad": "X", "url": "https://x.com/pintipanda"},
+  {"tur": "discord", "ad": "Discord", "url": "https://discord.gg/pintipanda"}
+ ],
+ "burakoyunda": [
+  {"tur": "youtube", "ad": "YouTube", "url": "https://www.youtube.com/@burakoyunda"},
+  {"tur": "kick", "ad": "Kick", "url": "https://kick.com/burakoyunda"},
+  {"tur": "instagram", "ad": "Instagram", "url": "https://www.instagram.com/tburaksahin"},
+  {"tur": "discord", "ad": "Discord", "url": "https://discord.gg/burakoyunda"}
+ ],
+ "eray": [
+  {"tur": "youtube", "ad": "YouTube", "url": "https://www.youtube.com/@erayozkenar"},
+  {"tur": "kick", "ad": "Kick", "url": "https://kick.com/eray"},
+  {"tur": "instagram", "ad": "Instagram", "url": "https://www.instagram.com/erayozkenar"},
+  {"tur": "x", "ad": "X", "url": "https://x.com/erayozkenar"},
+  {"tur": "tiktok", "ad": "TikTok", "url": "https://www.tiktok.com/@erayozkenarr"},
+  {"tur": "discord", "ad": "Discord", "url": "https://discord.gg/eray"}
+ ],
+ "ebonivon": [
+  {"tur": "youtube", "ad": "YouTube", "url": "https://www.youtube.com/@ebonivon"},
+  {"tur": "kick", "ad": "Kick", "url": "https://kick.com/ebonivon"},
+  {"tur": "instagram", "ad": "Instagram", "url": "https://www.instagram.com/ebonivon"},
+  {"tur": "tiktok", "ad": "TikTok", "url": "https://www.tiktok.com/@ebonivons"},
+  {"tur": "discord", "ad": "Discord", "url": "https://discord.gg/ebonivon"}
+ ]
+}

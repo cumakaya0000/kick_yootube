@@ -118,7 +118,14 @@ def _fetcher_olustur():
         return eski
 
 
-_fetcher = _fetcher_olustur()
+_fetcher_onbellek = []
+
+
+def _fetcher_al():
+    # weasyprint ağır (≈60 MB, ldconfig/gcc çağırır): yalnız PDF yazılırken yüklenir
+    if not _fetcher_onbellek:
+        _fetcher_onbellek.append(_fetcher_olustur())
+    return _fetcher_onbellek[0]
 
 
 def _yaz(govde, hedef, b):
@@ -126,7 +133,7 @@ def _yaz(govde, hedef, b):
     ad = "".join(c for c in str(b["yayinci"]) if c not in '"\\%\n\r' and c.isprintable())[:40]
     alt = f'Olay Anı · {ad} · #{b["no"]:03d}'
     HTML(string=f'<!doctype html><html lang="tr"><head><meta charset="utf-8"><style>{CSS.replace("%(alt)s", alt)}</style></head>'
-                f"<body>{govde}</body></html>", url_fetcher=_fetcher).write_pdf(str(hedef))
+                f"<body>{govde}</body></html>", url_fetcher=_fetcher_al()).write_pdf(str(hedef))
 
 
 def chat_tam(b, mesajlar, hedef):
@@ -177,3 +184,9 @@ def en_cok(b, gruplar, hedef, ornek_say=3, azami=25):
         parcalar.append(f'<div class="dipnot">+{kalan} grup daha (tam liste için chat_tam.pdf)</div>')
     parcalar.append('<div class="dipnot">Bu raporda ⚠ işaretli mesajlar videoda kullanılmaz.</div>')
     _yaz("".join(parcalar), hedef, b)
+
+
+def __getattr__(ad):          # eski ad: pdf._fetcher (tembel)
+    if ad == "_fetcher":
+        return _fetcher_al()
+    raise AttributeError(ad)

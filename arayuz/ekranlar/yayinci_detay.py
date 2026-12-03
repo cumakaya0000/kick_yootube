@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QPushButt
 from ..ortak import tema as T
 from ..ortak import bicim as B
 from ..ortak.bilesenler import (Ayirac, ChatAkisi, Cip, Dugme, Elide, Kart, Rozet, Segment, etiket, ikon_etiketi)
-from ..ortak.grafik import HizGrafigi
+
 from ..ortak.kartlar import Sayfa, dosya_durumlari
 from ..ortak.canli_video import CanliVideo, EslemeSeridi
 from ..ortak.onizleme_kopru import kopru as _kopru
@@ -76,6 +76,7 @@ class YayinciDetay(Sayfa):
         gk = Kart(); gv = QVBoxLayout(gk); gv.setContentsMargins(16, 14, 16, 12); gv.setSpacing(8)
         gh = QHBoxLayout(); gh.addWidget(etiket("Mesaj hızı", "baslik2")); gh.addStretch(1)
         self.seg = Segment(["30 dk", "2 sa", "Bugün", "Son yayın"], 1); self.seg.secildi.connect(self._aralik); gh.addWidget(self.seg); gv.addLayout(gh)
+        from ..ortak.grafik import HizGrafigi
         self.graf = HizGrafigi("buyuk"); self.graf.setFixedHeight(240); self.graf.olay_tiklandi.connect(self._olay_tik); gv.addWidget(self.graf)
         self.bos_satir = QWidget(); bh = QHBoxLayout(self.bos_satir); bh.setContentsMargins(0, 0, 0, 0); bh.setSpacing(12)
         bh.addWidget(ikon_etiketi("info", 16, T.YAZI2)); self.bos_yaz = QLabel(""); self.bos_yaz.setWordWrap(True); self.bos_yaz.setStyleSheet(f"color:{T.YAZI2};"); bh.addWidget(self.bos_yaz, 1)

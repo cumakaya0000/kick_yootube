@@ -59,12 +59,23 @@ def oturum_ayari():
     return sistem.yeni_oturum_ayari()
 
 
-def alt_surec_calistir(komut, timeout=None, **kw):
-    """subprocess.run(capture_output, text) benzeri; iptal edilebilir. -> (returncode, stdout, stderr). İptalde Iptal fırlatır."""
+def alt_surec_calistir(komut, timeout=None, durdur_bos_mb=0, **kw):
+    """subprocess.run(capture_output, text) benzeri; iptal edilebilir. -> (returncode, stdout, stderr). İptalde Iptal fırlatır.
+    durdur_bos_mb: bilgisayarın boş belleği bunun altına inerse süreç öldürülür (returncode sıfırdan farklı)."""
     p = subprocess.Popen(komut, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", **oturum_ayari(), **kw)
     bitti = threading.Event()
     if getattr(_IPTAL, "o", None) is not None:
         _iptal_bekci(p, bitti)
+    if durdur_bos_mb:
+        def bellek_bekcisi():
+            from .. import sistem
+            while not bitti.wait(0.5):
+                b = sistem.bos_bellek_mb()
+                if b is not None and b < durdur_bos_mb:
+                    log(f"boş bellek {b} MB < {durdur_bos_mb} MB, alt süreç kapatıldı")
+                    p.kill()
+                    return
+        threading.Thread(target=bellek_bekcisi, daemon=True).start()
     try:
         out, err = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

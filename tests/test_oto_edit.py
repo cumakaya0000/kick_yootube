@@ -232,3 +232,37 @@ def test_alt_surec_iptal_event(kok):
     finally:
         ar.iptal_ayarla(None)
     assert time.time() - t0 < 5
+
+
+def test_altyazi_bellek_azken_model_acilmaz(kok, tmp_path, monkeypatch):
+    a = _m("altyazi")
+    from olayani import sistem
+    from olayani.analiz import modeller
+    (tmp_path / "kesit.mp4").write_bytes(b"x")
+    monkeypatch.setattr(modeller, "yol", lambda ad: tmp_path)
+    monkeypatch.setattr(sistem, "bos_bellek_mb", lambda: 1500)
+    monkeypatch.setattr(a, "alt_surec_calistir", lambda *x, **k: pytest.fail("model açıldı"))
+    kel, n = a.kelimeler_al(tmp_path / "kesit.mp4", tmp_path / "oto_edit_kelimeler.json")
+    assert kel == [] and "bellek" in n
+
+
+def test_altyazi_alt_sureci_kod_klasorunde_calisir(kok, tmp_path, monkeypatch):
+    a = _m("altyazi")
+    from olayani import sistem
+    from olayani.analiz import modeller
+    (tmp_path / "kesit.mp4").write_bytes(b"x")
+    monkeypatch.setattr(modeller, "yol", lambda ad: tmp_path)
+    monkeypatch.setattr(sistem, "bos_bellek_mb", lambda: 8000)
+    g = {}
+
+    def sahte(komut, **kw):
+        g.update(kw, komut=komut)
+        return 1, "", "x"
+    monkeypatch.setattr(a, "alt_surec_calistir", sahte)
+    a.kelimeler_al(tmp_path / "kesit.mp4", tmp_path / "oto_edit_kelimeler.json")
+    assert g["cwd"] == str(sistem.KOD) == g["env"]["PYTHONPATH"] and g["durdur_bos_mb"] == 700
+
+
+def test_yuz_kamera_tamami_ten_rengi_kutu_kabul_edilmez(kok):
+    y = _m("yuz_kamera")
+    assert 0.3 < y.TEN_EN_COK < 0.95

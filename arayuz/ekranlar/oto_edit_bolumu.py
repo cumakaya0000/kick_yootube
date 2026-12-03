@@ -9,23 +9,34 @@ from pathlib import Path
 from PySide6.QtCore import QUrl, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
+from arayuz import depo_edit as E
 from arayuz import depo_f2 as D
 from arayuz import depo_youtube as Y
 from arayuz.ortak import tema as T
 from arayuz.ortak.bilesenler2 import AkisDuzeni, Anahtar, Cip, Dugme, dugme_kilitle, etiket
+from arayuz.ortak.edit_bilesenler import Segment
 from arayuz.ortak.ikon import ikon, piksel
 from arayuz.ortak.v3_bilesenler import KuyrukSatiri, SinirKutusu, ZamanCubugu
 
-try:
-    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-    from arayuz.ortak.video_yuzey import VideoYuzey
-    MM_VAR = True
-except Exception:       # noqa
-    MM_VAR = False
+_MM = {}
+
+
+def _mm():
+    """QtMultimedia + QtQuick ilk gerçekten video yüklenince içe aktarılır (açılış belleği); yoksa None."""
+    if "m" not in _MM:
+        try:
+            from arayuz.ortak.mpv_once import once
+            once()
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            from arayuz.ortak.video_yuzey import VideoYuzey
+            _MM["m"] = (QAudioOutput, QMediaPlayer, VideoYuzey)
+        except Exception:       # noqa
+            _MM["m"] = None
+    return _MM["m"]
 
 ADIMLAR = {"basliyor": "Başlıyor…", "ses_analiz": "Ses inceleniyor…", "transkript": "Altyazı hazırlanıyor…", "yuz_kamerasi": "Yüz kamerası aranıyor…",
            "plan": "Boşluklar kesiliyor, yerleşim planlanıyor…", "kodlama": "Dikey video kodlanıyor…", "bitti": "Bitti", "hata": "Hata"}
-SECENEKLER = [("altyazi", "Altyazı"), ("zoom", "Yakınlaştırma"), ("bosluk", "Boşlukları kes"), ("yorum", "Chat yorumları")]
+SECENEKLER = [("altyazi", "Altyazı"), ("zoom", "Yakınlaştırma"), ("bosluk", "Boşlukları kes")]
 KANCA = {"1-2 sn": [1.0, 2.0], "1 sn": [1.0, 1.0], "2 sn": [2.0, 2.0]}
 
 
@@ -36,14 +47,21 @@ def varsayilanlar() -> dict:
     except Exception:       # noqa
         c = {}
     v = {k: bool(c.get(k, True)) for k, _ in SECENEKLER}
+    try:
+        from arayuz import depo_edit as E
+        e = E.varsayilanlar()
+        v["yorum"], v["son_alan"] = e["yorum"], e["son_alan"]
+    except Exception:       # noqa
+        v["yorum"], v["son_alan"] = "yagmur", 2.5
     v["kanca"] = c.get("kanca", "1-2 sn") if c.get("kanca") in KANCA else "1-2 sn"
     return v
 
 
-def ayar_olustur(secenekler: dict, kanca="1-2 sn") -> dict:
-    return {"altyazi": {"aktif": bool(secenekler.get("altyazi", True))}, "zoom": {"aktif": bool(secenekler.get("zoom", True))},
-            "bosluk": {"aktif": bool(secenekler.get("bosluk", True))}, "yorum": {"aktif": bool(secenekler.get("yorum", True))},
-            "kanca_sn": KANCA.get(kanca, KANCA["1-2 sn"])}
+def ayar_olustur(secenekler: dict, kanca="1-2 sn", yorum="yagmur", son_alan=2.5) -> dict:
+    """Oto Edit ekranıyla aynı ayar sözlüğü (depo_edit.ayar_kur)."""
+    from arayuz import depo_edit as E
+    return E.ayar_kur({"altyazi": secenekler.get("altyazi", True), "zoom": secenekler.get("zoom", True), "bosluk": secenekler.get("bosluk", True),
+                       "basta": kanca, "yorum": yorum, "son_alan": son_alan, "tak": True})
 
 
 class _EditOynatici(QFrame):
@@ -63,21 +81,10 @@ class _EditOynatici(QFrame):
         kl.setContentsMargins(0, 0, 0, 0)
         self.oynat = None
         self.video = None
+        self.ses = None
         self._yol = ""
-        if MM_VAR:
-            try:
-                self.video = VideoYuzey()
-                kl.addWidget(self.video)
-                self.oynat = QMediaPlayer(self)
-                self.ses = QAudioOutput(self)
-                self.oynat.setAudioOutput(self.ses)
-                self.oynat.setVideoOutput(self.video.cikis)
-                self.oynat.positionChanged.connect(lambda ms: (self.cubuk.konum_ata(ms / 1000), self._yaz()))
-                self.oynat.durationChanged.connect(lambda ms: (self.cubuk.sure_ata(ms / 1000), self._yaz()))
-            except Exception:       # noqa
-                self.video = self.oynat = None
-        if self.oynat is None:
-            kl.addWidget(etiket("Bu bilgisayarda video önizlenemiyor. [Klasörü aç] ile dosyayı oynat.", "kucuk", T.YAZI2, kelime=True))
+        self._kl = kl
+        self._yok_et = None
         v.addWidget(self.kutu, 0, Qt.AlignHCenter)
         k = QHBoxLayout()
         k.setSpacing(8)
@@ -102,34 +109,87 @@ class _EditOynatici(QFrame):
         if self.oynat is not None:
             self.sure_et.setText(f"{self._m(self.oynat.position() / 1000)} / {self._m(self.oynat.duration() / 1000)}")
 
+    def _kur_oynatici(self):
+        """Oynatıcı ilk gerekince kurulur, bırakılınca tamamen yok edilir (bellek)."""
+        if self.oynat is not None:
+            return True
+        mm = _mm()
+        if mm is None:
+            if self._yok_et is None:
+                self._yok_et = etiket("Bu bilgisayarda video önizlenemiyor. [Klasörü aç] ile dosyayı oynat.", "kucuk", T.YAZI2, kelime=True)
+                self._kl.addWidget(self._yok_et)
+            return False
+        QAudioOutput, QMediaPlayer, VideoYuzey = mm
+        try:
+            self.video = VideoYuzey()
+            self._kl.addWidget(self.video)
+            self.oynat = QMediaPlayer(self)
+            self.ses = QAudioOutput(self)
+            self.oynat.setAudioOutput(self.ses)
+            self.oynat.setVideoOutput(self.video.cikis)
+            self.oynat.positionChanged.connect(lambda ms: (self.cubuk.konum_ata(ms / 1000), self._yaz()))
+            self.oynat.durationChanged.connect(lambda ms: (self.cubuk.sure_ata(ms / 1000), self._yaz()))
+            return True
+        except Exception:       # noqa
+            self._yok_et_goster()
+            self.video = self.oynat = self.ses = None
+            return False
+
+    def _yok_et_goster(self):
+        if self._yok_et is None:
+            self._yok_et = etiket("Bu bilgisayarda video önizlenemiyor. [Klasörü aç] ile dosyayı oynat.", "kucuk", T.YAZI2, kelime=True)
+            self._kl.addWidget(self._yok_et)
+
     def _oynat(self):
         if self.oynat is None:
             return
-        if self.oynat.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+        if self.oynat.playbackState() == self._durum_sinifi().PlayingState:
             self.oynat.pause()
             self.b.setIcon(ikon("play", 18, T.YAZI))
         else:
             self.oynat.play()
             self.b.setIcon(ikon("pause", 18, T.YAZI))
 
+    @staticmethod
+    def _durum_sinifi():
+        from PySide6.QtMultimedia import QMediaPlayer
+        return QMediaPlayer.PlaybackState
+
     def yukle(self, yol: str):
-        if self.oynat is None or yol == self._yol:
+        if not yol or yol == self._yol:
+            return
+        if not self._kur_oynatici():
             return
         self._yol = yol
         self.oynat.setSource(QUrl.fromLocalFile(yol))
         self.oynat.pause()
 
     def birak(self):
-        if self.oynat is not None and self._yol:
+        """Oynatıcıyı ve video yüzeyini tamamen yok eder (kaynaklar serbest kalır); sonraki yukle() yeniden kurar."""
+        if self.oynat is None:
+            self._yol = ""
+            return
+        try:
             self.oynat.stop()
             self.oynat.setSource(QUrl())
-            self._yol = ""
-            self.b.setIcon(ikon("play", 18, T.YAZI))
+            self.oynat.setVideoOutput(None)
+        except Exception:       # noqa
+            pass
+        for n in (self.oynat, self.ses, self.video):
+            try:
+                n.deleteLater()
+            except Exception:       # noqa
+                pass
+        self.oynat = self.ses = self.video = None
+        self._yol = ""
+        self.b.setIcon(ikon("play", 18, T.YAZI))
+        self.sure_et.setText("0:00 / 0:00")
 
 
 class OtoEditBolumu(QFrame):
     edit_degisti = Signal()
     youtube_istegi = Signal()
+    oto_edit_istegi = Signal()
     _ilerleme_sig = Signal(str, int)
 
     def __init__(self):
@@ -203,6 +263,14 @@ class OtoEditBolumu(QFrame):
             h.addWidget(etiket(ad, "govde"))
             self.sec_lay.addWidget(k)
         g.addWidget(sw)
+        g.addWidget(etiket("Sondaki alan", "govde_k"))
+        self.s_son = Segment([(str(s_), a_) for a_, s_ in E.SON_ALAN], str(v0["son_alan"]), "Sondaki alan")
+        self.s_son.secildi.connect(self._secenek_degisti)
+        g.addWidget(self.s_son)
+        g.addWidget(etiket("Yorumlar", "govde_k"))
+        self.s_yorum = Segment(list(E.YORUM_MODLARI), v0["yorum"], "Yorumlar")
+        self.s_yorum.secildi.connect(self._yorum_modu)
+        g.addWidget(self.s_yorum)
         yk = QHBoxLayout()
         yk.setSpacing(10)
         self.yuz_et = etiket("", "kucuk", T.YAZI2)
@@ -230,7 +298,9 @@ class OtoEditBolumu(QFrame):
         self.b_yeniden.clicked.connect(lambda: self._uret(True))
         self.b_klasor = dugme_kilitle(Dugme("Klasörü aç", "ikincil", "folder-open", 40))
         self.b_klasor.clicked.connect(lambda: self.klasor and D.dosya_ac(self.klasor))
-        for b in (self.b_uret, self.b_yeniden, self.b_klasor):
+        self.b_acik = dugme_kilitle(Dugme("Oto Edit'te aç", "ikincil", "wand-2", 40, ipucu="Başlık, açıklama ve toplu hazırlık için Oto Edit ekranı"))
+        self.b_acik.clicked.connect(self.oto_edit_istegi.emit)
+        for b in (self.b_uret, self.b_yeniden, self.b_klasor, self.b_acik):
             self.btn_lay.addWidget(b)
         g.addWidget(bw)
         g.addStretch(1)
@@ -260,6 +330,19 @@ class OtoEditBolumu(QFrame):
 
     def secenekler(self) -> dict:
         return {k: a.isChecked() for k, a in self.anahtarlar.items()}
+
+    def yorum_modu(self) -> str:
+        return self.s_yorum.deger()
+
+    def son_alan(self) -> float:
+        return float(self.s_son.deger())
+
+    def _yorum_modu(self, k):
+        self._ayar_degisti = True
+        self._yaz()
+        if k == "secim" and self.klasor and self.kesit_var:
+            from arayuz.ekranlar.yorum_secici import YorumSecici
+            YorumSecici(self, str(self.klasor)).exec()
 
     # ------------------------------------------------------------ iç
     def _oku(self):
@@ -307,6 +390,8 @@ class OtoEditBolumu(QFrame):
         self.yuz_et.setText(self._yuz_metni())
         for a in self.anahtarlar.values():
             a.setEnabled(not uretiyor)
+        self.s_son.etkin_ata(not uretiyor)
+        self.s_yorum.etkin_ata(not uretiyor)
         if self.govde.isVisible() and var:
             self._oyn_goster()
         elif self._oynatici is not None:
@@ -337,7 +422,7 @@ class OtoEditBolumu(QFrame):
         s.ayarla("wand-2", "oto_edit.mp4", ("Üretiliyor", "sari"), yuzde, f"{ADIMLAR.get(adim, adim)} %{yuzde}", [])
 
     def _ayarlar(self, zorla, ek=None):
-        a = ayar_olustur(self.secenekler(), varsayilanlar().get("kanca", "1-2 sn"))
+        a = ayar_olustur(self.secenekler(), varsayilanlar().get("kanca", "1-2 sn"), self.yorum_modu(), self.son_alan())
         if zorla:
             a["zorla"] = True
             a["tohum"] = int.from_bytes(os.urandom(3), "big")      # aynı ayarla farklı çeşitlilik
@@ -360,8 +445,12 @@ class OtoEditBolumu(QFrame):
         imza = self.klasor
 
         def is_():
-            from olayani import medya
-            return medya.oto_edit_uret(klasor, ayar, lambda adim, y: self._ilerleme_sig.emit(adim, y))
+            from olayani import edit_kuyrugu, medya
+            try:
+                a = edit_kuyrugu.yorum_hazirla(klasor, ayar)
+            except Exception:       # noqa
+                a = ayar
+            return medya.oto_edit_uret(klasor, a, lambda adim, y: self._ilerleme_sig.emit(adim, y))
 
         def bitti(r):
             if imza != self.klasor:

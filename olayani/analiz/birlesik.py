@@ -188,7 +188,11 @@ def degerlendir(adaylar, log_=print, llm_kullan=None, kare_sayisi=None, olcum=No
                 t1 = time.time()
                 for ad in need:
                     try:
-                        ad["segmentler"] = temiz_segmentler(transkript.cozumle(m, ad["ses"], 0.0))
+                        kel = [] if ad.get("klasor") and Path(ad["ses"]).parent == Path(ad["klasor"]) and \
+                            Path(ad["ses"]).stem in ("kesit", "ses_ham", "ses_kurgu") else None
+                        ad["segmentler"] = temiz_segmentler(transkript.cozumle(m, ad["ses"], 0.0, **({} if kel is None else {"kelimeler": kel})))
+                        if kel:      # altyazı için ikinci kez whisper açılmasın
+                            ad["kelimeler"] = kel
                     except Exception as e:
                         log.warning("transkript başarısız (%s): %s", ad["kimlik"], e)
                         ad["segmentler"] = []
@@ -318,6 +322,8 @@ def klasore_yaz(ad):
     (k / "neden_olay.txt").write_text("\n".join(satir) + "\n", encoding="utf-8")
     if ad.get("segmentler") is not None:
         (k / "transkript.txt").write_text("\n".join(f"[{_mmss(x['bas'])}] {x['metin']}" for x in ad["segmentler"]) + "\n", encoding="utf-8")
+    if ad.get("kelimeler"):
+        (k / "oto_edit_kelimeler.json").write_text(json.dumps({"kelimeler": ad["kelimeler"]}, ensure_ascii=False), encoding="utf-8")
     if s["kanca"]:
         (k / "hook.txt").write_text(s["kanca"] + "\n", encoding="utf-8")
     _meta_guncelle(k, {"video_puani": s["puan"], "video_degeri": {kk: s[kk] for kk in ("puan", "sinyal_puani", "llm_puani", "videoluk", "saniye",
@@ -406,7 +412,9 @@ def main(argv):
         os._exit(3)
     sistem.bellek_bekcisi(a["durdur_bos_mb"], bellek_azaldi)
     try:
-        r = olay_klasorlerini_degerlendir(klasorler, yeniden=yeniden)
+        from .. import bellek
+        with bellek.agir_is("degerlendirme"):
+            r = olay_klasorlerini_degerlendir(klasorler, yeniden=yeniden)
         durum_yaz(durum="bitti", islenen=len(r))
     except Exception as e:
         durum_yaz(durum="hata", hata=str(e)[:200])

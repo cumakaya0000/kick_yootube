@@ -341,3 +341,34 @@ Hepsi `olayani.servis` içinde. "Thread" yazanlar ağ kullanır/bloklar: arayüz
 - `tailscale_sec() -> {ok, neden, webhook_url, kick_paneli, not}` (thread): funnel dışarıdan 200 verirse sağlayıcı değişir; kullanıcıya `webhook_url`'yi Kick panelinde girmesini söyle. Cloudflare posta kutusu yedek olarak açık kalır.
 
 **Performans**: `surec_bul()` artık pid dosyası + tek başlangıç-zamanı doğrulaması kullanır; /proc taraması en çok 15 sn'de bir.
+
+## 3 Aralık Oto Edit v2 servisleri (olayani/hesaplar.py, yayin_metni.py, hazir.py, edit_kuyrugu.py, uretim/yorum_havuz.py)
+Hepsi düz Python; ağ yalnız `hesaplar.tara` ve (yerel 127.0.0.1) yapay zekâ çağrısında. Ağır işler (`yayin_metni.uret`, `yorum_havuz.gorseller`, `hazir.hazirla`) arayüz iş parçacığında ÇAĞRILMAZ: toplu iş için `edit_kuyrugu`, tek metin için bir QThread.
+
+**olayani.uretim.yorum_havuz** (olay klasörü yolu = `Path`/str)
+- `havuz(k) -> {"onerilen": [Y], "hepsi": [Y], "not": str}`; `not` boşsa "", havuz boşsa nedeni (ör. "Bu olay için chat kaydı yok (geçmiş yayın taramasından geldi)...") — arayüz boş listenin altında gösterir; istisna HİÇ fırlatmaz. Pencere sıçramadan 25 sn önce -> 75 sn sonra (config `oto_edit.yorum.pencere_sn: [25, 75]`). onerilen en az min(24, hepsi); gülme/şok/klavye çarpması/BÜYÜK HARF/kısa özgün cümle üstte, yalnız-emote satırları sonda ve ≤1/3 (veri yetmezse asgariye tamamlanır), aynı emote tek satır; klavye çarpması/gülme grupları farklı mesajlar halinde ayrı satır (bu yüzden bu gruplardaki eski yorum_secimi.json kimlikleri eşleşmeyebilir). Emote görselde metin adı hapı olarak çıkar (resim indirilmez).
+- (eski şema:) `havuz(k) -> {"onerilen": [Y], "hepsi": [Y]}`; `Y = {id (10 hex), nick (ayardaki gibi maskeli), renk, metin, saat "SS:DD:ss", sayi, komik 0..1, neden "10 kişi yazdı, gülme"}`. onerilen ≤40, hepsi ≤500 (aynı metin tek satır, çoktan aza). Küfür/kişisel bilgi/@etiket/uzun mesaj hiç çıkmaz.
+- `otomatik_sec(k, adet=16, tohum=None) -> [id]` (tohum aynıysa aynı seçim; "Karıştır" için tohum=None). `gorseller(k, idler) -> [Path]` = `<olay>/yorumlar/yagmur/NN_<id>.png` (eski PNG'ler silinir; bilinmeyen/bozuk id atlanır).
+- `secim_oku(k) -> {"mod": "yagmur|elle|sirali|yok", "idler": [id], "tohum": int|None}`; `secim_yaz(k, mod=, idler=, tohum=) -> aynı sözlük` (`<olay>/yorum_secimi.json`; geçersiz değer yok sayılır).
+
+**olayani.hesaplar** (yayıncı slug'ı küçük harf; geçersiz slug `HesapHatasi`)
+- `al(slug) -> [{"tur": youtube|kick|instagram|tiktok|x|discord|twitch|facebook, "ad", "url", "kaynak": "elle|kick|baslangic", "acik": bool}]` sabit sırada; Kick her zaman var. Varsayılan açık: YouTube, Kick, Instagram.
+- `kaydet(slug, liste) -> {"hesaplar": al(slug), "hatalar": [str]}`: liste öğesi `{"tur","url","acik"}`; kayıt "elle" olur, URL doğrulanır (https, bilinen alan adı, kullanıcı/port/boşluk yok), geçersizler atılıp `hatalar`a yazılır.
+- `tara(slug, zorla=False) -> {"durum": "tamam|bugun_yapildi|engel|hata", "bulunan": [tur]}` (thread; günde 1; elle girilen ezilmez). `tesekkur_metni(slug) -> "Teşekkürler <Ad>!\nYouTube: https://...\nKick: ..."` (yalnız açık olanlar). `url_duzelt(tur, girdi) -> https adresi` (geçersizse `HesapHatasi`, mesajı kullanıcıya gösterilebilir).
+
+**olayani.yayin_metni** (`<olay>/yayin_metni.json`)
+- `oku(k) -> {"baslik","aciklama","tesekkur","hashtagler":["#.."],"etiketler","kaynak": ""|"elle"|"llm"|"sablon","elle_duzenlendi": bool}` (dosya yoksa boş alanlar + güncel teşekkür). `aciklama` yalnız GÖVDE (hesap listesi/hashtag yok).
+- `yaz(k, baslik=, aciklama=, tesekkur=, hashtagler=, etiketler=) -> kayıt`: kullanıcı yazarsa `kaynak="elle"`, `elle_duzenlendi=True`. `tam_aciklama(k) -> str` = gövde + uyarı cümlesi + hashtagler + config aciklama_sonu + EN ALTTA teşekkür (önizleme/Kopyala bunu kullanmalı).
+- `uret(k, not_metni="", sunucu=None, uzerine_yaz=False, llm=None) -> kayıt + {"durum": "yazildi|atlandi", "sorunlar": [str], "deneme": 0..3}` (thread, ~40 sn model açılışı + 3-20 sn). Elle yazılmış metin varsa ve `uzerine_yaz=False` ise `durum="atlandi"` döner (arayüz "Üzerine yazayım mı?" sormalı). Kötü çıktıda (boş kalıp, tekrar, yasak ifade, uydurma sayı/alıntı, link) 3 kereye kadar yeniden dener, olmazsa şablon (`kaynak="sablon"`). Boş bellek <4 GB (config analiz.min_bos_mb; <700 MB'ta yapay zekâ bırakılır) ya da model yoksa doğrudan şablon (sonra tekrar çağrılabilir) (`sorunlar`da yazar). `data/modeller/aciklama/*.gguf` varsa yazar modeli o. `kontrol(baslik, aciklama, kaynak_metin, ad) -> [sorun]` kullanıcı metni için de kullanılabilir.
+
+**olayani.hazir** (`<veri klasörü>/hazir/<YYYY-MM-DD>_<no>_<yayinci>/`)
+- `hazirla(k) -> kayıt` (oto_edit.mp4 yoksa `FileNotFoundError`), `liste() -> [{"ad","yol","video","kapak","baslik","aciklama" (TAM açıklama),"yayinci","sure_sn","boyut","olay_klasoru","yuklendi","zaman","guncel"}]` yeniden eskiye; `guncel=False` = olaydaki oto_edit.mp4 sonradan değişti.
+- `metin_guncelle(ad, baslik, aciklama) -> kayıt`, `yuklendi(ad, bool) -> kayıt`, `kaldir(ad) -> bool` (geçersiz ad/yol kaçışı `ValueError`; yalnız hazir/ içini siler, olay klasörüne dokunmaz).
+
+**olayani.edit_kuyrugu** (tek iş, kalıcı `data/edit_kuyrugu.json`, boş bellek <1,2 GB bekler)
+- `ekle(klasorler, ayar=None, metin=True) -> eklenen sayı` (hemen döner; ayar = oto_edit ayarı, örn. `{"yorum": {"mod": "yagmur|sirali|yok"}}`; verilmezse `yorum_secimi.json` modu). `durum() -> {"calisiyor", "isler": [{"klasor","durum","adim","yuzde","hata"}]}`, `iptal(k) -> bool`, `iptal_hepsi() -> n`, `temizle() -> n`, `baslat()` (açılışta yarım kalanı sürdürür).
+- `dinle(cb) -> bırakma_işlevi`: `cb(durum_sozlugu)` KUYRUK İŞ PARÇACIĞINDAN çağrılır; arayüz Qt sinyaline çevirmeli. Adımlar `adim`: yorumlar, kodlama..., metin, hazir; video bitince iş `tamam` olur ve şablon metinle `hazir/`da görünür; yapay zekâ metinleri kuyruk bitince EN SONDA tek model açılışıyla yazılır (boş bellek >=4 GB ise; yeni video gelirse model kapanır, `calisiyor` o sırada da True). `baslat()` ayrıca açılışta çağrılmalı: yarım kalan (`calisiyor`) iş `bekliyor`a döner ve sürer.
+- `olaylar_listesi(gun_sayisi=None) -> [{"klasor","tarih","no","yayinci","saat","puan" (video puanı|None),"videoluk","etiket","edit","hazir","kapak","sure_sn"}]` (output/<gün>/ taranır; kesit.mp4 olanlar; puana göre).
+
+## Bellek (olayani/bellek.py, 3 Aralık)
+`arena_sinirla(2)` (süreç girişinde; Linux glibc dışında no-op), `buda()` (malloc_trim), `rss_mb()`, `tembel("modul")` (ilk kullanıma dek içe aktarmaz), `kullanimda(onek)` + `modulleri_birak(onekler)` (boşta ağır saf-Python modülleri bellekten at), `agir_is(ad)` (süreçler arası tek dosya kilidi: değerlendirme/oto edit/kesit medya/tarama sırayla; en çok 1 saat bekler, sonra yine başlar). `MesajDizisi` (tespit.mesajlari_oku çıktısı): liste gibi, ~6 kat küçük. PDF/yorum üretimi (`uretim_kancasi.doldur_siraya_ekle`) artık AYRI süreçte (`python -m olayani.uretim_kancasi doldur <klasor>`), boş bellek <1,5 GB iken başlamaz.

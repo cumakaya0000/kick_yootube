@@ -23,10 +23,16 @@ from .avatar_gorsel import avatar_oku, avatar_sahne
 
 log = logging.getLogger("olayani.arayuz.canli_video")
 
-try:                                   # ÖNEMLİ: libmpv (sistem libav) Qt Multimedia'nın FFmpeg'inden ÖNCE yüklenmeli; yoksa libavutil
-    import mpv as _mpv_onyukle         # sembolleri çakışır ve mpv "undefined symbol: av_gain_map_params_validate" ile açılmaz.
-except Exception:                      # noqa — python-mpv/libmpv yok: video "kapalı" davranır
-    _mpv_onyukle = None
+def _mpv_bul():
+    """python-mpv kurulu mu (yüklemeden bakar). libmpv'nin kendisi ilk kullanımda yüklenir (bkz. ortak/mpv_once.py); yoksa OSError → "eksik" ekranı."""
+    try:
+        import importlib.util as _iu
+        return object() if _iu.find_spec("mpv") is not None else None
+    except Exception:       # noqa
+        return None
+
+
+_mpv_onyukle = _mpv_bul()
 
 try:
     from olayani.onizleme import metni_temizle as _tem_, url_izinli as _url_izinli
@@ -71,6 +77,7 @@ class _Ekran(QOpenGLWidget):
         pass
 
     def _ctx_kur(self):
+        from .mpv_once import once as _once; _once()
         import mpv as _mpv
         def proc(_, ad):
             c = QOpenGLContext.currentContext()
@@ -326,6 +333,7 @@ class CanliVideo(QWidget):
             else: self._hata("Görüntü alınamadı. Kendiliğinden yeniden denenecek.", _tem(e))
 
     def _mpv_ac(self, a):
+        from .mpv_once import once as _once; _once()
         import mpv
         sec = dict(a.get("mpv") or {})
         for k in ("audio", "mute"): sec.pop(k, None)

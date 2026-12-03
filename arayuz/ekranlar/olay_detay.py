@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import numpy as np
+
 import shiboken6
 from PySide6.QtCore import (QAbstractListModel, QModelIndex, QPoint, QRect, QRectF, QSize, Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import (QColor, QDesktopServices, QFontMetrics, QKeySequence, QPainter, QPen, QPixmap, QShortcut,
@@ -20,7 +20,7 @@ from arayuz.ortak.bilesenler import ChatSatiri
 from arayuz.ortak.bilesenler2 import (AkisDuzeni, EmoteliSatir, BosDurum, Cip, DosyaDurumu, Dugme, HataPaneli, Iskelet, KisaEtiket, Onay,
                                       SebepDiyalogu, avatar_pixmap, dugme_kilitle, etiket, ikon_dugme, metin_temiz, panoya,
                                       temizle)
-from arayuz.ortak.grafik import HizGrafigi
+
 from arayuz.ortak.ikon import ikon, piksel
 from arayuz.ortak.kartlar import Sayfa
 from arayuz.ortak.kesit import KesitCipi
@@ -828,6 +828,7 @@ class OlayDetaySayfasi(Sayfa):
         self.kok.addWidget(self.ust)
         # ---- bölümler
         self.grafik_b = _Bolum("Olay çevresi hız (±60 sn)")
+        from arayuz.ortak.grafik import HizGrafigi
         self.grafik = HizGrafigi("olay")
         self.grafik.setMinimumHeight(130)
         self.grafik.setFixedHeight(150)
@@ -857,6 +858,7 @@ class OlayDetaySayfasi(Sayfa):
         self.neden.puanla.connect(self._puanla)
         self.oto = OtoEditBolumu()
         self.oto.edit_degisti.connect(self._v3_yaz)
+        self.oto.oto_edit_istegi.connect(self._oto_edit_ac)
         self.yt_hazir = YouTubeHazirla()
         self.yt_hazir.istek.connect(self._youtube_hazirla)
         self._vd_t = QTimer(self)
@@ -1122,6 +1124,7 @@ class OlayDetaySayfasi(Sayfa):
             self.grafik.veri_ata([], [], 0, "Hız grafiği çizilemedi.")
             return
         h = p.chat.hiz
+        import numpy as np
         sayilar = np.asarray(h.sayilar, dtype=float)
         n = len(sayilar)
         pencere = 5
@@ -1286,6 +1289,10 @@ class OlayDetaySayfasi(Sayfa):
             self._vd_t.stop()
             self._neden_yukle()
         D.arka(D.sv.video_degeri_durumu, ok=ok, hata=lambda e: None)
+
+    def _oto_edit_ac(self):
+        if self.olay is not None and self.pencere is not None:
+            self.pencere.gezin("oto_edit", olay=self.olay)
 
     def _youtube_hazirla(self):
         o, k = self.olay, self._klasor_yolu()

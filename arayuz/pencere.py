@@ -23,9 +23,9 @@ from .ortak import sinirlar as SN
 PROJE = Path(__file__).resolve().parent.parent
 try:
     from olayani import sistem as _sistem
-    SURUM = _sistem.surum() or "0.1.0"
+    SURUM = _sistem.surum() or "0.2.0"
 except Exception:
-    SURUM = "0.1.0"
+    SURUM = "0.2.0"
 MENU_DAR = 64                       # v3: 800-1023 px pencerede yalnız ikon
 MENU_DAR_ESIK = 1024
 
@@ -43,6 +43,15 @@ def _hafif_baslat(balon=False):
     """Hafif tepsi sürecini bağımsız başlatır (bu süreç çıkınca ölmesin). Testlerde değiştirilir."""
     from .tepsi_hafif import uygulamayi_baslat
     uygulamayi_baslat(["--tepside"] + (["--balon"] if balon else []))
+
+
+def bellek_iade():
+    """glibc: boşta kalan yığın belleğini işletim sistemine geri verir (Linux dışında yapılacak bir şey yok)."""
+    if sys.platform.startswith("linux"):
+        try:
+            import ctypes
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception: pass
 
 
 def tepsi_simgesi(renk):
@@ -229,7 +238,7 @@ class AnaPencere(QWidget):
     def __init__(self, depo, tepside=False):
         super().__init__()
         self.depo = depo; self.setObjectName("Zemin"); self.setWindowTitle("Olay Anı"); self.setMinimumSize(800, 600); self.resize(1440, 900)
-        self.setWindowIcon(uygulama_simgesi()); self.sayfalar = {}; self.gecmis = []; self.mevcut = None; self.mevcut_param = {}
+        self.setWindowIcon(uygulama_simgesi()); self.sayfalar = {}; self._gizli_t = {}; self.gecmis = []; self.mevcut = None; self.mevcut_param = {}
         self._cikiyor = False; self.merkez = None; self._tepsi_bildirildi = False
         kok = QVBoxLayout(self); kok.setContentsMargins(0, 0, 0, 0); kok.setSpacing(0)
         from .ortak.ust_katman import UstKatman
@@ -242,7 +251,7 @@ class AnaPencere(QWidget):
         self.kesit = kesit_depo.al(depo)
         self.kesit.motor_degisti.connect(self._cipleri_yaz); self.kesit.kuyruk_degisti.connect(self._cipleri_yaz)
         self._f2_kur(); self._onizleme_kur(); self._bekci_kur(); self._sayfalari_kur(); self._baglan(); self._kisayollar(); self._tepsi_kur()
-        self._menu_uygula(); self.gezin("ana"); depo.baslat_yoklama(); self.setFocus()
+        self._menu_uygula(); self.gezin("ana"); depo.baslat_yoklama(); self.setFocus(); QTimer.singleShot(6000, self._edit_kuyrugu_baslat)
         QTimer.singleShot(900, self._ilk_acilis)
 
     # ------------------------------------------------------------ iskelet
@@ -254,8 +263,8 @@ class AnaPencere(QWidget):
         lg = QLabel(); lg.setFixedSize(28, 28); lg.setPixmap(uygulama_simgesi().pixmap(28, 28)); h.addWidget(lg)
         self.menu_ad = etiket("Olay Anı", "baslik2"); h.addWidget(self.menu_ad); h.addStretch(1); v.addWidget(ust); self.menu_ust = h
         self.nav = {}
-        for kod, ad, ik, ks in (("ana", "Ana Ekran", "layout-dashboard", "Ctrl+1"), ("olaylar", "Olaylar", "list-checks", "Ctrl+2"), ("youtube", "YouTube", "youtube", "Ctrl+3"),
-                                  ("gecmis", "Geçmiş yayınlar", "history", "Ctrl+4"), ("ayarlar", "Ayarlar", "settings", "Ctrl+5")):
+        for kod, ad, ik, ks in (("ana", "Ana Ekran", "layout-dashboard", "Ctrl+1"), ("olaylar", "Olaylar", "list-checks", "Ctrl+2"), ("oto_edit", "Oto Edit", "wand-2", "Ctrl+3"),
+                                  ("youtube", "YouTube", "youtube", "Ctrl+4"), ("gecmis", "Geçmiş yayınlar", "history", "Ctrl+5"), ("ayarlar", "Ayarlar", "settings", "Ctrl+6")):
             b = MenuOgesi(ad, ik, ks); b.clicked.connect(lambda _=False, k=kod: self.gezin(k)); v.addWidget(b); self.nav[kod] = b
         v.addSpacing(16); e = etiket("YAYINCILAR", "mikro", T.YAZI3); e.setContentsMargins(16, 0, 0, 4); v.addWidget(e); self.yay_baslik = e
         self.yay_alan = QScrollArea(); self.yay_alan.setWidgetResizable(True); self.yay_alan.setFrameShape(QFrame.NoFrame); self.yay_alan.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -303,12 +312,24 @@ class AnaPencere(QWidget):
             self.merkez = Merkez(self.depo, self)
             if hasattr(self.merkez, "okunmamis_degisti"): self.merkez.okunmamis_degisti.connect(self._zil_sayi)
 
+    def _edit_kuyrugu_baslat(self):
+        """Açılıştan birkaç sn sonra yarım kalan Oto Edit hazırlıkları sürsün (gerçek mod; iş parçacığında; modül yoksa sessiz)."""
+        if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("OLAYANI_EDIT_TAKLIT"): return
+        def is_():
+            from olayani import edit_kuyrugu
+            if hasattr(edit_kuyrugu, "baslat"): edit_kuyrugu.baslat()
+        try:
+            from . import depo_f2 as D
+            D.arka(is_, hata=lambda e: None)
+        except Exception: pass
+
     def _sayfalari_kur(self):
         from .ekranlar.ana_ekran import AnaEkran
         from .ekranlar.yayinci_detay import YayinciDetay
         from .ekranlar.gecmis import GecmisEkrani
         self.fabrika = {
             "ana": lambda: AnaEkran(self.depo, self), "yayinci": lambda: YayinciDetay(self.depo, self),
+            "oto_edit": lambda: (_f2("ekranlar.oto_edit_ekrani", "OtoEditEkrani") or (lambda d, p: YerTutucu("Oto Edit")))(self.depo, self),
             "youtube": lambda: (_f2("ekranlar.youtube", "YouTubeEkrani") or (lambda d, p: YerTutucu("YouTube")))(self.depo, self),
             "gecmis": lambda: GecmisEkrani(self.depo, self),
             "olaylar": lambda: (_f2("ekranlar.olaylar", "OlaylarSayfasi") or (lambda d, p: YerTutucu("Olaylar")))(self.depo, self),
@@ -323,6 +344,7 @@ class AnaPencere(QWidget):
         self._yayincilar_kur(d.yayincilar); self._durum(d.durum) if d.durum else self._cipleri_yaz()
         self._bag = None; self._bag_bekle = False; self._bag_t = QTimer(self); self._bag_t.timeout.connect(self._baglanti_oku); self._bag_t.start(5000); QTimer.singleShot(0, self._baglanti_oku)
         self._tepsi_t = QTimer(self); self._tepsi_t.timeout.connect(self._cipleri_yaz); self._tepsi_t.start(2000)
+        self._bellek_t = QTimer(self); self._bellek_t.timeout.connect(self._bellek_bakimi); self._bellek_t.start(30000)
 
     # ------------------------------------------------------------ yönlendirme
     def sayfa(self, kod):
@@ -331,7 +353,7 @@ class AnaPencere(QWidget):
         return self.sayfalar[kod]
 
     def gezin(self, hedef, _gecmis=True, **param):
-        """hedef: 'ana' | 'youtube' | 'gecmis'(yayinci=) | 'olaylar'(yayinci=,etiket=) | 'olay_detay'(olay=Olay ya da tarih=,no=) | 'olay' (= olay_detay) | 'yayinci'(ad=, an_no=) | 'ayarlar'(bolum=)"""
+        """hedef: 'ana' | 'youtube' | 'gecmis'(yayinci=) | 'olaylar'(yayinci=,etiket=) | 'olay_detay'(olay=Olay ya da tarih=,no=) | 'olay' (= olay_detay) | 'oto_edit'(olay=(tarih,no)|klasör, sekme='duzenle'|'hazir') | 'yayinci'(ad=, an_no=) | 'ayarlar'(bolum=)"""
         if hedef == "olay": hedef = "olay_detay"
         if hedef == "olay_detay" and "olay" not in param and "no" in param:
             o = self.depo.olay_bul(param.get("tarih") or self.depo.sv.bugun(), param["no"])
@@ -342,10 +364,11 @@ class AnaPencere(QWidget):
         if self.mevcut and _gecmis and (self.mevcut, ) != (hedef,) or (self.mevcut == hedef and _gecmis and param != self.mevcut_param):
             if self.mevcut: self.gecmis.append((self.mevcut, self.mevcut_param))
             self.gecmis = self.gecmis[-30:]
-        s = self.sayfa(hedef)
+        s = self.sayfa(hedef); self._gizli_t.pop(hedef, None)
         if self.mevcut and self.mevcut in self.sayfalar and self.mevcut != hedef:
             try: self.sayfalar[self.mevcut].gizlendi()
             except Exception: pass
+            self._gizli_t[self.mevcut] = time.monotonic()
         self.mevcut, self.mevcut_param = hedef, param
         try: s.ac(**param)
         except TypeError: s.ac()
@@ -353,6 +376,34 @@ class AnaPencere(QWidget):
         try: s.gorundu()
         except Exception: pass
         self._ust_yaz(); self._menu_sec(); self.sayfa_degisti.emit(hedef)
+
+    # ------------------------------------------------------------ bellek: uzun süre görünmeyen ağır sayfalar bırakılır
+    AGIR_SAYFALAR = ("oto_edit", "youtube", "gecmis", "ayarlar", "olay_detay")
+    BIRAKMA_SURESI = 180.0
+
+    def _sayfa_birakilabilir(self, kod, s):
+        """Kaydedilmemiş düzenleme / çalışan iş varsa False (riskli durumda bırakılmaz)."""
+        try:
+            if hasattr(s, "birakilabilir"): return bool(s.birakilabilir())
+            if kod == "ayarlar": return not (hasattr(s, "kaydedilmemis") and s.kaydedilmemis())
+            if kod == "oto_edit":
+                from .ekranlar.oto_edit_bolumu import OtoEditBolumu
+                return not any(b._uretiyor or b._ayar_degisti for b in s.findChildren(OtoEditBolumu))
+            return True
+        except Exception: return False
+
+    def _sayfa_birak(self):
+        if not shiboken6.isValid(self): return
+        simdi = time.monotonic(); biraktim = False
+        for kod, t in list(self._gizli_t.items()):
+            s = self.sayfalar.get(kod)
+            if s is None or kod == self.mevcut or kod not in self.AGIR_SAYFALAR or simdi - t < self.BIRAKMA_SURESI: continue
+            if not self._sayfa_birakilabilir(kod, s): continue
+            self._gizli_t.pop(kod, None); self.sayfalar.pop(kod, None)
+            try: s.gizlendi()
+            except Exception: pass
+            self.yigin.removeWidget(s); s.hide(); s.deleteLater(); biraktim = True
+        if biraktim: QTimer.singleShot(500, bellek_iade)
 
     def _ayar_onay(self, hedef=None, param=None):
         """Ayarlar'dan çıkarken kaydedilmemiş değişiklik varsa sor. True = devam."""
@@ -408,7 +459,7 @@ class AnaPencere(QWidget):
         self._cipleri_yaz(zorla=True)
 
     def _menu_sec(self):
-        akt = {"ana": "ana", "olaylar": "olaylar", "olay_detay": "olaylar", "youtube": "youtube", "gecmis": "gecmis", "ayarlar": "ayarlar"}.get(self.mevcut)
+        akt = {"ana": "ana", "olaylar": "olaylar", "olay_detay": "olaylar", "oto_edit": "oto_edit", "youtube": "youtube", "gecmis": "gecmis", "ayarlar": "ayarlar"}.get(self.mevcut)
         for k, b in self.nav.items(): b.setChecked(k == akt)
         ad = self.mevcut_param.get("ad") if self.mevcut == "yayinci" else None
         for k, b in self.yay_satir.items(): b.setChecked(k == ad)
@@ -742,6 +793,11 @@ class AnaPencere(QWidget):
         super().changeEvent(e)
         if e.type() == QEvent.WindowStateChange and not self.isMinimized():     # küçültülmüşten dönüş: ertelenen her şey bir kez yenilenir
             QTimer.singleShot(0, self._geri_geldi)
+        elif e.type() == QEvent.WindowStateChange and self.isMinimized():       # küçültüldü: boşta bellek işletim sistemine iade
+            QTimer.singleShot(1500, bellek_iade)
+    def _bellek_bakimi(self):
+        self._sayfa_birak(); bellek_iade()
+
     def _geri_geldi(self):
         if not shiboken6.isValid(self): return
         from .ortak.gorunur import hepsini_bosalt
@@ -917,7 +973,7 @@ class AnaPencere(QWidget):
     # ------------------------------------------------------------ kısayollar, tepsi, kapanış
     def _kisayollar(self):
         def k(tus, fn): s = QShortcut(QKeySequence(tus), self); s.setContext(Qt.WindowShortcut); s.activated.connect(fn)
-        for i, kod in enumerate(("ana", "olaylar", "youtube", "gecmis", "ayarlar"), 1): k(f"Ctrl+{i}", lambda kod=kod: self.gezin(kod))
+        for i, kod in enumerate(("ana", "olaylar", "oto_edit", "youtube", "gecmis", "ayarlar"), 1): k(f"Ctrl+{i}", lambda kod=kod: self.gezin(kod))
         k("Ctrl+Return", self.dinleme_degistir); k("Ctrl+Enter", self.dinleme_degistir); k("Ctrl+B", self.bildirimleri_ac)
         k("F5", self.depo.yenile); k("Alt+Left", self.geri_git); k("Ctrl+Q", self.close)
         k("Esc", self._esc)

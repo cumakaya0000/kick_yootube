@@ -5,6 +5,7 @@ import numpy as np
 from .arac import calistir
 
 OR_W, OR_H = 480, 270
+TEN_EN_COK = 0.6      # gerçek kameralar ~0,07-0,3; tümü ten renginde kutu = oyun haritası/kum/duvar
 
 
 def kareler(kesit, en_cok=36):
@@ -66,7 +67,7 @@ def _bul(F):
                     skin = alan(ci, X0, Y0, X1, Y1) / (ww * hh)
                     hk = alan(hi, X0, Y0, X1, Y1) / (ww * hh)
                     puan = ort * (1 + 6 * np.minimum(skin, 0.25))
-                    gecerli = (mn >= 0.55) & (ort >= 0.7) & (skin >= 0.03) & (hk >= 1.2)
+                    gecerli = (mn >= 0.55) & (ort >= 0.7) & (skin >= 0.03) & (skin <= TEN_EN_COK) & (hk >= 1.2)
                     if not gecerli.any():
                         continue
                     i = int(np.argmax(np.where(gecerli, puan, -1)))

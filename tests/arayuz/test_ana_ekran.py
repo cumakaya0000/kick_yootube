@@ -82,7 +82,6 @@ def test_kart_mesaj_sayilari_gorunur(pencere_yap, gercek_kok):
 
 
 def test_grafikler_dolu(pencere_yap):
-    from arayuz.ortak.grafik import HizGrafigi
     p = pencere_yap(); ana = p.sayfa("ana")
     ist = p.depo.ist
     dolu = {y.ad for y in ist.yayincilar if y.bugun_mesaj}
@@ -94,12 +93,12 @@ def test_grafikler_dolu(pencere_yap):
     for ad in dolu:
         g = ana.kartlar[ad].graf
         assert g.isVisibleTo(ana), ad
-        x, y = g.egri.getData()
-        egri_dolu = x is not None and len(x) > 1 and float(max(y)) > 0
-        cubuk_dolu = g.bar is not None and len(g.bar.opts["height"]) > 0 and float(max(g.bar.opts["height"])) > 0
-        assert egri_dolu or (cubuk_dolu and any(h > 0 for h in g.bar.opts["height"])), f"{ad} kart grafiği boş"
+        x, y = g.x, g.y
+        egri_dolu = len(x) > 1 and float(max(y)) > 0
+        cubuk_dolu = len(g.cubuk_h) > 0 and float(max(g.cubuk_h)) > 0
+        assert egri_dolu or (cubuk_dolu and any(h > 0 for h in g.cubuk_h)), f"{ad} kart grafiği boş"
         if cubuk_dolu:   # veri olan saatte çubuk, boş saat minimum çizgi olmalı
-            assert len({round(float(h), 6) for h in g.bar.opts["height"]}) > 1, f"{ad}: bütün çubuklar eşit (veri yansımıyor)"
+            assert len({round(float(h), 6) for h in g.cubuk_h}) > 1, f"{ad}: bütün çubuklar eşit (veri yansımıyor)"
 
 
 def test_son_anlar_seridi_5_olay(pencere_yap):

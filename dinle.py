@@ -28,6 +28,7 @@ from olayani.kick_api import KOK, KickAPI, ayar_oku
 from olayani import abonelik as abonelik_mod
 from olayani import adres as adres_mod
 from olayani import ag as ag_mod
+from olayani import bellek as bellek_mod
 from olayani import izin
 from olayani import istatistik as ist_mod
 from olayani import tunel_servisi as tunel_mod
@@ -510,6 +511,7 @@ class Dinleyici:
                 self._yayinci_tespit(slug, ayar, tol, simdi, etiketler, geri)
             except Exception:
                 log.exception("canlı tespit hatası (%s); diğer yayıncılar sürüyor", slug)
+            bellek_mod.buda()   # yayıncı bitti: serbest kalan sayfaları işletim sistemine geri ver (yayıncı yayıncı işlenir)
 
     def _yayinci_tespit(self, slug, ayar, tol, simdi, etiketler, geri):
         for c in tespit_mod.tespit_et(slug, ayar, geri):
@@ -584,6 +586,7 @@ def main():
                     help="kapanırken abonelikleri silme (hızlı yeniden başlatma için)")
     a = ap.parse_args()
     os.umask(0o077)
+    bellek_mod.arena_sinirla(2)   # iş parçacığı başına malloc arenası şişmesin
     izin.duzelt(olustur=True)
     sluglar = [s.lower() for s in (a.yayincilar or ayar_oku()["yayincilar"])]
     kotu = [s for s in sluglar if not izin.slug_gecerli(s)]

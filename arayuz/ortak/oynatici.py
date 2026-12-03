@@ -24,6 +24,7 @@ if sys.platform.startswith("linux"):
     os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "vaapi,cuda")
 
 try:
+    from .mpv_once import once as _mpv_once; _mpv_once()
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
     from .video_yuzey import VideoYuzey
     MM_VAR = True

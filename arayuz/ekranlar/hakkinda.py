@@ -21,9 +21,9 @@ KOK = Path(__file__).resolve().parents[2]
 def _surum() -> str:
     try:
         from olayani import sistem
-        return sistem.surum() or "0.1.0"
+        return sistem.surum() or "0.2.0"
     except Exception:       # noqa
-        return "0.1.0"
+        return "0.2.0"
 
 
 def dosya_bul(ad: str) -> Path | None:

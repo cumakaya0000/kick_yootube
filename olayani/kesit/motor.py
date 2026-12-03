@@ -22,6 +22,7 @@ from . import ayar as ayarlar
 from . import kaynak as kn
 from . import ortak as o
 from .. import sinirlar
+from .. import bellek
 
 log = o.log
 SIRA = ["vod", "vod", "ytdlp", "canli", "ytdlp"]     # deneme sırasına göre kaynak (canlı yalnız yayın sürüyorsa)
@@ -344,7 +345,9 @@ class Motor:
         except Exception:
             log.exception("yetim işler taranamadı")
         try:
-            import yt_dlp  # noqa: F401
+            import importlib.util
+            if importlib.util.find_spec("yt_dlp") is None:      # yalnız var mı bak: 18 MB'lık modülü boşuna yükleme
+                raise ImportError("yt_dlp yok")
             if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
                 raise ImportError("ffmpeg yok")
         except ImportError as e:
@@ -356,7 +359,11 @@ class Motor:
                 j = self.sec()
                 if j:
                     self.calistir(j)
+                    self._is_bitti = True
                 else:
+                    if getattr(self, "_is_bitti", False):      # iş bitti, kuyruk boş: ağır modülleri bellekten at, boşta küçük kal
+                        self._is_bitti = False
+                        bellek.modulleri_birak(("yt_dlp", "mutagen", "websockets"))   # yalnız saf Python (C eklentileri yeniden yüklenmez)
                     time.sleep(2)
             except Exception:
                 log.exception("döngü hatası")
@@ -829,7 +836,9 @@ class Motor:
                 sistem.bellek_bekle(MEDYA_MIN_BOS_MB, MEDYA_BEKLE_SN, lambda: self.iptal)
                 if self.iptal:          # kapanıyor: yarım kalan zincir açılışta sürer
                     return
-                self.medya_isle(j)
+                with bellek.agir_is("medya"):
+                    self.medya_isle(j)
+                bellek.buda()
             except Exception:
                 log.exception("medya zinciri hatası")
 

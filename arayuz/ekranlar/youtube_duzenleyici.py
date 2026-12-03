@@ -35,8 +35,9 @@ class _Kare(QPushButton):
         self.yol = yol
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        pm = QPixmap(str(yol))
-        self.setIcon(QIcon(pm.scaled(120, 68, Qt.KeepAspectRatio, Qt.SmoothTransformation))) if not pm.isNull() else None
+        from arayuz.ortak import kucuk_resim as KR
+        pm = KR.pixmap(yol, 120, 68, kapla=False) or QPixmap()
+        self.setIcon(QIcon(pm)) if not pm.isNull() else None
         self.setIconSize(QSize(120, 68) if pm.isNull() or pm.width() >= pm.height() else QSize(40, 68))
         self.setFixedSize(132, 80)
         self.setToolTip(f"Kesitin {int(sn)}. saniyesi")

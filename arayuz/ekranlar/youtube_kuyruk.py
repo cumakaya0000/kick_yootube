@@ -130,8 +130,8 @@ class YuklemeKuyrugu(QWidget):
         kr = i.get("kucuk_resim")
         kucuk = None
         if kr and Path(str(kr)).is_file():
-            pm = QPixmap(str(kr))
-            kucuk = pm if not pm.isNull() else None
+            from arayuz.ortak import kucuk_resim as KR
+            kucuk = KR.pixmap(kr, 320, 180, kapla=False)
         c = lambda eylem, ad_, tur="ikincil": (ad_, (lambda: self.eylem.emit(eylem, i)), tur)    # noqa: E731
         liste = []
         if d == "taslak":

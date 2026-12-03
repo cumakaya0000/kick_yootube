@@ -166,7 +166,9 @@ class Alici:
         with self.kilit:
             if self.en_kucuk_gecikme is None or g < self.en_kucuk_gecikme:
                 self.en_kucuk_gecikme = g
-            self.gecikmeler.setdefault(slug, []).append(g)
+            lst = self.gecikmeler.setdefault(slug, [])
+            if len(lst) < 5000:            # özet 60 sn'de bir sıfırlanır; sınır yalnız taşma koruması
+                lst.append(g)
 
     def gecikme_ozeti(self):
         """Son özetten beri: yayıncı → (mesaj sayısı, medyan, en büyük) göreli gecikme. Listeyi sıfırlar."""

@@ -7,7 +7,7 @@ import time
 import pytest
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QWidget
 
-SAYFALAR = ["ana", "olaylar", "olay_detay", "yayinci", "youtube", "gecmis", "ayarlar"]
+SAYFALAR = ["ana", "olaylar", "olay_detay", "yayinci", "oto_edit", "youtube", "gecmis", "ayarlar"]
 BOYUTLAR = [(1280, 720), (800, 600)]
 
 

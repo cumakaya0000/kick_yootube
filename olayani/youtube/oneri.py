@@ -199,15 +199,21 @@ def gorunen_ad(slug):
 
 
 def kanal_linkleri(slug):
-    """Yalnız resmi API'den bilinen/elle girilen hesaplar. Kick resmi API'de sosyal link YOK -> kick.com/<slug> + config youtube.linkler[slug]."""
-    l = [{"ad": "Kick", "url": "https://kick.com/%s" % slug}] if slug else []
+    """Yayıncının herkese açık hesapları (olayani.hesaplar: elle/Kick sayfası/başlangıç; yalnız AÇIK olanlar) + config youtube.linkler[slug] ekleri."""
+    l = []
+    try:
+        from .. import hesaplar
+        l = [{"ad": e["ad"], "url": e["url"]} for e in hesaplar.al(slug) if e["acik"]]
+    except Exception:       # noqa
+        l = [{"ad": "Kick", "url": "https://kick.com/%s" % slug}] if slug else []
     for e in (o.ayar().get("linkler") or {}).get(slug, []) or []:
         ad, url = (e.get("ad"), e.get("url")) if isinstance(e, dict) else (None, str(e))
         url = (url or "").strip()
         if re.fullmatch(r"(https?://)?[\w.-]+\.[a-z]{2,}(/[^\s]*)?", url, re.I):
             if not url.startswith("http"):
                 url = "https://" + url
-            l.append({"ad": ad or re.sub(r"^https?://(www\.)?", "", url).split("/")[0].split(".")[0].capitalize(), "url": url})
+            if url not in [x["url"] for x in l]:
+                l.append({"ad": ad or re.sub(r"^https?://(www\.)?", "", url).split("/")[0].split(".")[0].capitalize(), "url": url})
     return l
 
 
@@ -331,11 +337,18 @@ def _etiketler(b, ekstra=()):
 
 
 def aciklama_olustur(giris, ovgu, slug, soru, hashtagler, sonu=None):
-    """Sıra: giriş → övgü → hesap linkleri → uyarı → yorum sorusu → hashtagler → (config youtube.aciklama_sonu) (youtube_kurallari.md 8/12)."""
+    """Sıra: giriş → övgü → uyarı → yorum sorusu → hashtagler → (config youtube.aciklama_sonu) → EN ALTTA "Teşekkürler" + yayıncının açık hesapları."""
     if sonu is None:
         sonu = aciklama_sonu()[0]
-    l = ["%s: %s" % (x["ad"], x["url"]) for x in kanal_linkleri(slug)]
-    p = [giris.strip(), ovgu.strip(), "Yayıncının hesapları:\n" + "\n".join(l) if l else "", DISCLAIMER, soru.strip(), " ".join(hashtagler[:5]), (sonu or "").strip()]
+    try:
+        from .. import hesaplar
+        tes = hesaplar.tesekkur_metni(slug)
+    except Exception:       # noqa
+        tes = "\n".join(["Teşekkürler %s!" % gorunen_ad(slug)] + ["%s: %s" % (x["ad"], x["url"]) for x in kanal_linkleri(slug)])
+    ek = [x for x in kanal_linkleri(slug) if x["url"] not in tes]
+    if ek:
+        tes += "\n" + "\n".join("%s: %s" % (x["ad"], x["url"]) for x in ek)
+    p = [giris.strip(), ovgu.strip(), DISCLAIMER, soru.strip(), " ".join(hashtagler[:5]), (sonu or "").strip(), tes]
     return "\n\n".join(x for x in p if x)
 
 

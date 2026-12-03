@@ -133,8 +133,6 @@ def main(argv=None, test=False):
                       (QPalette.ToolTipBase, tema.YUKSELTILMIS), (QPalette.ToolTipText, tema.YAZI)):
         pal.setColor(rol, QColor(renk))
     app.setPalette(pal)
-    try: import mpv      # noqa — libmpv'nin libav'ı Qt Multimedia'dan ÖNCE yüklensin (bkz. ortak/canli_video.py)
-    except Exception: pass
     from .depo import Depo
     from .pencere import AnaPencere, uygulama_simgesi
     app.setWindowIcon(uygulama_simgesi())

@@ -163,7 +163,8 @@ class _KucukResim(QWidget):
         self.sure = 0
 
     def ata(self, yol, sure):
-        self.pm = QPixmap(yol).scaled(160, 90, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation) if yol and os.path.isfile(yol) else None
+        from . import kucuk_resim as _KR
+        self.pm = _KR.pixmap(yol, 160, 90) if yol else None
         self.sure = sure
         self.update()
 

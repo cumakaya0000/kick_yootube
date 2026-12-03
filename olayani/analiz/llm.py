@@ -7,6 +7,7 @@ import signal
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 import requests
 
@@ -36,11 +37,15 @@ def _ayar():
 class Sunucu:
     """llama-server alt süreci (düşük öncelik). with ya da baslat()/durdur()."""
 
-    def __init__(self, gorsel=False):
-        self.proc, self.port, self.gorsel = None, 0, gorsel
+    def __init__(self, gorsel=False, model_yolu=None):
+        """model_yolu: isteğe bağlı başka .gguf (ör. data/modeller/aciklama/*.gguf); verilmezse Gemma."""
+        self.proc, self.port, self.gorsel, self.model_yolu = None, 0, gorsel, model_yolu
 
     def baslat(self, bekle_sn=240):
-        bin_dizin, gguf = modeller.yol("llama_cpp"), modeller.yol("gemma")
+        bin_dizin = modeller.yol("llama_cpp")
+        gguf = Path(self.model_yolu) if self.model_yolu else modeller.yol("gemma")
+        if self.model_yolu and not gguf.is_file():
+            raise FileNotFoundError("Model dosyası yok: %s" % gguf.name)
         mmproj = modeller.yol("gemma_gorsel") if self.gorsel else None
         if self.gorsel and not mmproj:
             raise FileNotFoundError("Görsel model (mmproj) kurulu değil (python modelleri_kur.py).")
